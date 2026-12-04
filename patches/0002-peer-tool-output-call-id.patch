@@ -1,0 +1,353 @@
+diff --git a/codex-rs/app-server-protocol/src/protocol/v1.rs b/codex-rs/app-server-protocol/src/protocol/v1.rs
+index cdf6ca20a4..717c9c1aba 100644
+--- a/codex-rs/app-server-protocol/src/protocol/v1.rs
++++ b/codex-rs/app-server-protocol/src/protocol/v1.rs
+@@ -76,6 +76,11 @@ pub struct InitializeCapabilities {
+ #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+ #[serde(rename_all = "camelCase")]
+ pub struct InitializeResponse {
++    /// Optional transport extensions advertised by a Codex Mesh build. Absent
++    /// on stock servers; clients must not infer support from a version string.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    #[ts(optional)]
++    pub mesh_capabilities: Option<Vec<String>>,
+     pub user_agent: String,
+     /// Absolute path to the server's $CODEX_HOME directory.
+     pub codex_home: AbsolutePathBuf,
+diff --git a/codex-rs/app-server-protocol/src/protocol/v2/turn.rs b/codex-rs/app-server-protocol/src/protocol/v2/turn.rs
+index 2db19fb19e..76b94a3356 100644
+--- a/codex-rs/app-server-protocol/src/protocol/v2/turn.rs
++++ b/codex-rs/app-server-protocol/src/protocol/v2/turn.rs
+@@ -165,6 +165,11 @@ impl From<CoreCyberAccessProgram> for CyberAccessProgram {
+ #[serde(rename_all = "camelCase")]
+ #[ts(export_to = "v2/")]
+ pub struct TurnToolOutput {
++    /// Existing pending function call that this output completes. Required by
++    /// HTTP Responses transports; omitted retains native standalone-output behavior.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    #[ts(optional)]
++    pub call_id: Option<String>,
+     pub name: String,
+     pub namespace: Option<String>,
+     pub output: FunctionCallOutputBody,
+diff --git a/codex-rs/app-server-transport/src/transport/mod.rs b/codex-rs/app-server-transport/src/transport/mod.rs
+index cd7557810b..dc8be630a2 100644
+--- a/codex-rs/app-server-transport/src/transport/mod.rs
++++ b/codex-rs/app-server-transport/src/transport/mod.rs
+@@ -382,6 +382,7 @@ mod tests {
+             id: RequestId::Integer(7),
+             result: Box::new(ClientResponsePayload::Initialize(
+                 codex_app_server_protocol::InitializeResponse {
++                    mesh_capabilities: None,
+                     user_agent: "codex-test-agent".to_string(),
+                     codex_home,
+                     platform_family: "unix".to_string(),
+diff --git a/codex-rs/app-server-transport/src/transport/remote_control/segment_tests.rs b/codex-rs/app-server-transport/src/transport/remote_control/segment_tests.rs
+index 3b2406b6f1..c7f9173632 100644
+--- a/codex-rs/app-server-transport/src/transport/remote_control/segment_tests.rs
++++ b/codex-rs/app-server-transport/src/transport/remote_control/segment_tests.rs
+@@ -136,6 +136,7 @@ fn invalid_response_becomes_remote_control_jsonrpc_error() {
+             message: Box::new(OutgoingMessage::Response(OutgoingResponse {
+                 id: RequestId::Integer(7),
+                 result: Box::new(ClientResponsePayload::Initialize(InitializeResponse {
++                    mesh_capabilities: None,
+                     user_agent: "codex-test-agent".to_string(),
+                     codex_home,
+                     platform_family: "unix".to_string(),
+diff --git a/codex-rs/app-server-transport/src/transport/remote_control/tests.rs b/codex-rs/app-server-transport/src/transport/remote_control/tests.rs
+index d00207853e..a0acf78f27 100644
+--- a/codex-rs/app-server-transport/src/transport/remote_control/tests.rs
++++ b/codex-rs/app-server-transport/src/transport/remote_control/tests.rs
+@@ -1901,6 +1901,7 @@ async fn remote_control_http_mode_enrolls_before_connecting() {
+                 result: Box::new(
+                     codex_app_server_protocol::ClientResponsePayload::Initialize(
+                         codex_app_server_protocol::InitializeResponse {
++                            mesh_capabilities: None,
+                             user_agent: "codex-test-agent".to_string(),
+                             codex_home: codex_home.path().abs(),
+                             platform_family: "test-family".to_string(),
+diff --git a/codex-rs/app-server/src/request_processors/initialize_processor.rs b/codex-rs/app-server/src/request_processors/initialize_processor.rs
+index f6b282e7e1..41fad21a3b 100644
+--- a/codex-rs/app-server/src/request_processors/initialize_processor.rs
++++ b/codex-rs/app-server/src/request_processors/initialize_processor.rs
+@@ -213,6 +213,7 @@ impl InitializeRequestProcessor {
+ 
+         let user_agent = get_codex_user_agent();
+         let response = InitializeResponse {
++            mesh_capabilities: Some(vec!["tool_output_call_id".to_string()]),
+             user_agent,
+             codex_home,
+             platform_family: std::env::consts::FAMILY.to_string(),
+diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
+index 92af920ebf..4a003863e9 100644
+--- a/codex-rs/app-server/src/request_processors/turn_processor.rs
++++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
+@@ -607,6 +607,15 @@ impl TurnRequestProcessor {
+             if tool_output.name.is_empty() {
+                 return Err(invalid_request("`toolOutput.name` must not be empty"));
+             }
++            if tool_output
++                .call_id
++                .as_ref()
++                .is_some_and(|id| id.is_empty() || id.len() > 256)
++            {
++                return Err(invalid_request(
++                    "`toolOutput.callId` must contain 1..256 bytes",
++                ));
++            }
+         }
+         let actual_chars = params
+             .input
+@@ -666,7 +675,7 @@ impl TurnRequestProcessor {
+         let input = if let Some(tool_output) = params.tool_output {
+             let item = ResponseItem::FunctionCallOutput {
+                 id: None,
+-                call_id: None,
++                call_id: tool_output.call_id,
+                 name: Some(tool_output.name),
+                 namespace: tool_output.namespace,
+                 output: FunctionCallOutputPayload {
+diff --git a/codex-rs/app-server/tests/suite/v2/initialize.rs b/codex-rs/app-server/tests/suite/v2/initialize.rs
+index 2d181de648..6844c2c22c 100644
+--- a/codex-rs/app-server/tests/suite/v2/initialize.rs
++++ b/codex-rs/app-server/tests/suite/v2/initialize.rs
+@@ -59,12 +59,20 @@ async fn initialize_uses_client_info_name_as_originator() -> Result<()> {
+         codex_home: response_codex_home,
+         platform_family,
+         platform_os,
++        mesh_capabilities,
+     } = to_response::<InitializeResponse>(response)?;
+ 
+     assert!(user_agent.starts_with("codex_vscode/"));
+     assert_eq!(response_codex_home, expected_codex_home);
+     assert_eq!(platform_family, std::env::consts::FAMILY);
+     assert_eq!(platform_os, std::env::consts::OS);
++    assert!(
++        mesh_capabilities
++            .as_deref()
++            .unwrap_or_default()
++            .iter()
++            .any(|capability| capability == "tool_output_call_id")
++    );
+     Ok(())
+ }
+ 
+@@ -171,12 +179,20 @@ async fn initialize_respects_originator_override_env_var() -> Result<()> {
+         codex_home: response_codex_home,
+         platform_family,
+         platform_os,
++        mesh_capabilities,
+     } = to_response::<InitializeResponse>(response)?;
+ 
+     assert!(user_agent.starts_with("codex_originator_via_env_var/"));
+     assert_eq!(response_codex_home, expected_codex_home);
+     assert_eq!(platform_family, std::env::consts::FAMILY);
+     assert_eq!(platform_os, std::env::consts::OS);
++    assert!(
++        mesh_capabilities
++            .as_deref()
++            .unwrap_or_default()
++            .iter()
++            .any(|capability| capability == "tool_output_call_id")
++    );
+     Ok(())
+ }
+ 
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_inject_items.rs b/codex-rs/app-server/tests/suite/v2/thread_inject_items.rs
+index ab39f4bfb1..69afbbc30e 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_inject_items.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_inject_items.rs
+@@ -364,6 +364,7 @@ async fn thread_inject_items_adds_raw_response_items_to_thread_history(
+             thread_id: thread.id.clone(),
+             input: Vec::new(),
+             tool_output: Some(Box::new(TurnToolOutput {
++                call_id: None,
+                 retain: false,
+                 name: "send_message_to_thread".to_string(),
+                 namespace: Some("codex_app".to_string()),
+@@ -767,6 +768,7 @@ async fn turn_tool_output_retention_preserves_sender_metadata() -> Result<()> {
+             thread_id: thread.id.clone(),
+             input: Vec::new(),
+             tool_output: Some(Box::new(TurnToolOutput {
++                call_id: None,
+                 name: "send_message_to_thread".to_string(),
+                 namespace: Some("codex_app".to_string()),
+                 output: FunctionCallOutputBody::Text(output.clone()),
+diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
+index 078e2ddd91..a725dfe40e 100644
+--- a/codex-rs/core/src/session/turn_input.rs
++++ b/codex-rs/core/src/session/turn_input.rs
+@@ -465,6 +465,66 @@ fn user_input_metadata(
+     }
+ }
+ 
++/// Referenced host outputs are lower-trust tool data, not arbitrary turn input.
++/// Require exactly one matching pending call and reject duplicate completion.
++fn validate_referenced_tool_output<'a>(
++    history: impl Iterator<Item = &'a ResponseItem>,
++    output: &ResponseItem,
++) -> CodexResult<()> {
++    let ResponseItem::FunctionCallOutput {
++        call_id: Some(call_id),
++        name,
++        namespace,
++        ..
++    } = output
++    else {
++        return Ok(());
++    };
++    if call_id.is_empty() || call_id.len() > 256 {
++        return Err(CodexErr::InvalidRequest(
++            "tool output call ID must contain 1..256 bytes".into(),
++        ));
++    }
++    let mut matching_calls = 0;
++    for item in history {
++        match item {
++            ResponseItem::FunctionCall {
++                call_id: pending,
++                name: pending_name,
++                namespace: pending_namespace,
++                ..
++            } if pending == call_id => {
++                if name.as_ref().is_some_and(|name| name != pending_name)
++                    || namespace
++                        .as_ref()
++                        .is_some_and(|namespace| Some(namespace) != pending_namespace.as_ref())
++                {
++                    return Err(CodexErr::InvalidRequest(
++                        "tool output name/namespace does not match its pending function call"
++                            .into(),
++                    ));
++                }
++                matching_calls += 1;
++            }
++            ResponseItem::FunctionCallOutput {
++                call_id: Some(completed),
++                ..
++            } if completed == call_id => {
++                return Err(CodexErr::InvalidRequest(
++                    "function call already has an output; duplicate completion rejected".into(),
++                ));
++            }
++            _ => {}
++        }
++    }
++    if matching_calls != 1 {
++        return Err(CodexErr::InvalidRequest(
++            "tool output must reference exactly one preceding pending function call".into(),
++        ));
++    }
++    Ok(())
++}
++
+ pub(super) async fn start_or_steer(
+     session: &Arc<Session>,
+     request: WithTurnExtensionData<TurnInputRequest>,
+@@ -492,17 +552,17 @@ pub(super) async fn start_or_steer(
+     } = request;
+     let has_explicit_input = match &input {
+         SubmittedTurnInput::UserInput { content, .. } => !content.is_empty(),
+-        SubmittedTurnInput::ResponseItem(ResponseItem::FunctionCallOutput {
+-            call_id: None,
+-            ..
+-        })
+-        | SubmittedTurnInput::AnnotatedResponseItem(AnnotatedResponseItem {
+-            item: ResponseItem::FunctionCallOutput { call_id: None, .. },
+-            ..
+-        }) => true,
++        SubmittedTurnInput::ResponseItem(item)
++        | SubmittedTurnInput::AnnotatedResponseItem(AnnotatedResponseItem { item, .. })
++            if matches!(item, ResponseItem::FunctionCallOutput { .. }) =>
++        {
++            let state = session.state.lock().await;
++            validate_referenced_tool_output(state.history.raw_items(), item)?;
++            true
++        }
+         _ => {
+             return Err(CodexErr::InvalidRequest(
+-                "only user input, agent messages, or standalone function-call outputs can start or steer a turn"
++                "only user input, agent messages, or function-call outputs can start or steer a turn"
+                     .to_string(),
+             ));
+         }
+diff --git a/codex-rs/core/src/session/turn_input_tests.rs b/codex-rs/core/src/session/turn_input_tests.rs
+index 9fb8e9af69..394b5eb1e0 100644
+--- a/codex-rs/core/src/session/turn_input_tests.rs
++++ b/codex-rs/core/src/session/turn_input_tests.rs
+@@ -1271,3 +1271,51 @@ async fn scored_prompt_keeps_its_submission_item_id() {
+     assert_eq!(ui_ids.len(), 3);
+     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+ }
++
++#[test]
++fn referenced_peer_tool_output_requires_one_unfinished_matching_call() {
++    let call: ResponseItem = serde_json::from_value(serde_json::json!({
++        "type":"function_call","call_id":"mesh-peer-1","name":"mesh_get_messages","arguments":"{}"
++    }))
++    .unwrap();
++    let output: ResponseItem = serde_json::from_value(serde_json::json!({
++        "type":"function_call_output","call_id":"mesh-peer-1","name":"mesh_get_messages",
++        "output":"authenticated peer envelope"
++    }))
++    .unwrap();
++    assert!(validate_referenced_tool_output([&call].into_iter(), &output).is_ok());
++    assert!(validate_referenced_tool_output(std::iter::empty(), &output).is_err());
++    assert!(validate_referenced_tool_output([&call, &call].into_iter(), &output).is_err());
++    assert!(validate_referenced_tool_output([&call, &output].into_iter(), &output).is_err());
++}
++
++#[test]
++fn referenced_peer_tool_output_rejects_name_namespace_and_id_conflicts() {
++    let call: ResponseItem = serde_json::from_value(serde_json::json!({
++        "type":"function_call","call_id":"mesh-peer-1","name":"mesh_get_messages","arguments":"{}"
++    }))
++    .unwrap();
++    for fields in [
++        serde_json::json!({"call_id":"other-call"}),
++        serde_json::json!({"call_id":""}),
++        serde_json::json!({"call_id":"x".repeat(257)}),
++        serde_json::json!({"name":"some_other_tool"}),
++        serde_json::json!({"namespace":"another_namespace"}),
++    ] {
++        let mut value = serde_json::json!({"type":"function_call_output","call_id":"mesh-peer-1","name":"mesh_get_messages","output":"peer data"});
++        value
++            .as_object_mut()
++            .unwrap()
++            .extend(fields.as_object().unwrap().clone());
++        let output: ResponseItem = serde_json::from_value(value).unwrap();
++        assert!(validate_referenced_tool_output([&call].into_iter(), &output).is_err());
++    }
++}
++
++#[test]
++fn referenced_peer_tool_output_keeps_legacy_standalone_behavior() {
++    let output:ResponseItem=serde_json::from_value(serde_json::json!({
++        "type":"function_call_output","name":"native_standalone_output","output":"legacy host output"
++    })).unwrap();
++    assert!(validate_referenced_tool_output(std::iter::empty(), &output).is_ok());
++}
+diff --git a/codex-rs/tui/src/dynamic_tools.rs b/codex-rs/tui/src/dynamic_tools.rs
+index 8b112de723..2ce402d7f6 100644
+--- a/codex-rs/tui/src/dynamic_tools.rs
++++ b/codex-rs/tui/src/dynamic_tools.rs
+@@ -1276,6 +1276,7 @@ async fn start_turn(
+             // Older app-server/TUI versions are intentionally unsupported:
+             // preserving tool authority takes precedence over legacy fallback.
+             tool_output: Some(Box::new(TurnToolOutput {
++                call_id: None,
+                 retain: true,
+                 name: tool.to_string(),
+                 namespace: Some(NAMESPACE.to_string()),
+diff --git a/codex-rs/tui/tests/suite/daemon_compatibility.rs b/codex-rs/tui/tests/suite/daemon_compatibility.rs
+index fc0ff63f30..7873ca512a 100644
+--- a/codex-rs/tui/tests/suite/daemon_compatibility.rs
++++ b/codex-rs/tui/tests/suite/daemon_compatibility.rs
+@@ -36,6 +36,7 @@ async fn incompatible_daemon_can_run_embedded_for_explicit_features() -> Result<
+         std::fs::create_dir_all(socket.parent().unwrap())?;
+         let listener = UnixListener::bind(socket.as_path())?;
+         let initialize = InitializeResponse {
++            mesh_capabilities: None,
+             user_agent: "daemon-test/0.0.0".into(),
+             codex_home: home.path().try_into()?,
+             platform_family: std::env::consts::FAMILY.into(),

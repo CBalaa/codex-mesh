@@ -1,0 +1,584 @@
+diff --git a/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs b/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs
+index 226decc13c..19e70744f0 100644
+--- a/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs
++++ b/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs
+@@ -165,7 +165,42 @@ impl From<ThreadSource> for CoreThreadSource {
+ #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+ #[serde(rename_all = "camelCase")]
+ #[ts(rename_all = "camelCase", export_to = "v2/")]
+-pub struct ThreadExtra {}
++pub struct ThreadExtra {
++    /// Optional Codex Mesh display metadata. Native paths and execution settings stay unchanged.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    #[ts(optional)]
++    pub mesh: Option<MeshThreadMetadata>,
++}
++
++#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
++#[serde(rename_all = "camelCase")]
++#[ts(export_to = "v2/")]
++pub struct MeshThreadMetadata {
++    pub node_id: String,
++    pub node_name: String,
++    pub home_dir: String,
++    pub connection_status: String,
++    pub is_local: bool,
++}
++
++#[cfg(test)]
++mod mesh_tests {
++    use super::*;
++
++    #[test]
++    fn mesh_extra_preserves_native_compatibility() {
++        let native: ThreadExtra = serde_json::from_value(serde_json::json!({})).unwrap();
++        assert!(native.mesh.is_none());
++        assert_eq!(serde_json::to_value(native).unwrap(), serde_json::json!({}));
++        let wire = serde_json::json!({"mesh": {
++            "nodeId": "gpu-node", "nodeName": "gpuplct", "homeDir": "/home/remote",
++            "connectionStatus": "offline", "isLocal": false
++        }});
++        let mesh: ThreadExtra = serde_json::from_value(wire.clone()).unwrap();
++        assert_eq!(mesh.mesh.as_ref().unwrap().node_name, "gpuplct");
++        assert_eq!(serde_json::to_value(mesh).unwrap(), wire);
++    }
++}
+ 
+ #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+ #[serde(rename_all = "camelCase")]
+diff --git a/codex-rs/tui/src/app/agent_center/input.rs b/codex-rs/tui/src/app/agent_center/input.rs
+index 0abc72f7a0..81df86e798 100644
+--- a/codex-rs/tui/src/app/agent_center/input.rs
++++ b/codex-rs/tui/src/app/agent_center/input.rs
+@@ -61,6 +61,20 @@ impl AgentsOverviewView {
+             }
+             return false;
+         }
++        if key.code == KeyCode::F(6)
++            && key.kind == KeyEventKind::Press
++            && key.modifiers.is_empty()
++            && self
++                .rows
++                .iter()
++                .any(|row| crate::mesh::metadata(&row.thread).is_some())
++        {
++            let mut state = self.state();
++            state.mesh_local_only = !state.mesh_local_only;
++            drop(state);
++            self.reconcile_command_center_selection();
++            return true;
++        }
+         let mut state = self.state();
+         if state.help && self.keymap.action_for(key) == Some(ListAction::Cancel) {
+             state.help = false;
+diff --git a/codex-rs/tui/src/app/agent_center/render.rs b/codex-rs/tui/src/app/agent_center/render.rs
+index 473fee3168..f177fae974 100644
+--- a/codex-rs/tui/src/app/agent_center/render.rs
++++ b/codex-rs/tui/src/app/agent_center/render.rs
+@@ -140,6 +140,7 @@ impl Renderable for AgentsOverviewView {
+             AgentsOverviewGrouping::Directory => "Directory",
+             AgentsOverviewGrouping::Status => "Status",
+             AgentsOverviewGrouping::Model => "Model",
++            AgentsOverviewGrouping::Host => "Host",
+         };
+         let group_key = self
+             .agents_keymap
+@@ -150,6 +151,23 @@ impl Renderable for AgentsOverviewView {
+             vec![
+                 "Agent command center".bold(),
+                 format!("  Group: {grouping}  {group_key}").dim(),
++                if self
++                    .rows
++                    .iter()
++                    .any(|row| crate::mesh::metadata(&row.thread).is_some())
++                {
++                    format!(
++                        "  {} [F6]",
++                        if state.mesh_local_only {
++                            "Local"
++                        } else {
++                            "Global"
++                        }
++                    )
++                    .dim()
++                } else {
++                    "".into()
++                },
+             ],
+             inset(layout.header),
+             buf,
+diff --git a/codex-rs/tui/src/app/agent_center/rows.rs b/codex-rs/tui/src/app/agent_center/rows.rs
+index f3d0e36e61..ad5ebd9a73 100644
+--- a/codex-rs/tui/src/app/agent_center/rows.rs
++++ b/codex-rs/tui/src/app/agent_center/rows.rs
+@@ -153,15 +153,24 @@ impl AgentsOverviewView {
+                 let group = match state.grouping {
+                     AgentsOverviewGrouping::Status => task.group.label().to_owned(),
+                     _ if self.is_pinned(index) => "Pinned".to_owned(),
+-                    AgentsOverviewGrouping::Project => format_directory_display(
+-                        &self.project_groups[index].heading,
+-                        /*max_width*/ None,
+-                    ),
++                    AgentsOverviewGrouping::Project => self.project_groups[index]
++                        .remote_label
++                        .clone()
++                        .unwrap_or_else(|| {
++                            format_directory_display(
++                                &self.project_groups[index].heading,
++                                /*max_width*/ None,
++                            )
++                        }),
++                    AgentsOverviewGrouping::Directory if crate::mesh::is_remote(&task.thread) => {
++                        crate::mesh::project_label(&task.thread)
++                    }
+                     AgentsOverviewGrouping::Directory => format_directory_display(
+                         self.rows[index].thread.cwd.as_path(),
+                         /*max_width*/ None,
+                     ),
+                     AgentsOverviewGrouping::Model => model_name(&task.thread).to_owned(),
++                    AgentsOverviewGrouping::Host => crate::mesh::host_label(&task.thread),
+                 };
+                 let count = indices
+                     .iter()
+diff --git a/codex-rs/tui/src/app/agent_center_tests.rs b/codex-rs/tui/src/app/agent_center_tests.rs
+index 0be3d4d507..f940f9d2dc 100644
+--- a/codex-rs/tui/src/app/agent_center_tests.rs
++++ b/codex-rs/tui/src/app/agent_center_tests.rs
+@@ -23,6 +23,62 @@ pub(super) fn screen(view: &AgentsOverviewView, width: u16, height: u16) -> Stri
+     )
+ }
+ 
++#[tokio::test]
++async fn mesh_center_keeps_remote_paths_separate_and_toggles_local_view() {
++    let app = make_test_app_with_chat().await;
++    let local_id = ThreadId::from_u128(501);
++    let remote_id = ThreadId::from_u128(502);
++    let local = overview_thread(local_id, None, "Local Mesh test", ThreadStatus::Idle);
++    let mut remote = overview_thread(remote_id, None, "Remote Mesh test", ThreadStatus::Idle);
++    remote.cwd =
++        codex_utils_path_uri::LegacyAppPathString::from_string("/home/remote/projects/example");
++    remote.extra = Some(codex_app_server_protocol::ThreadExtra {
++        mesh: Some(codex_app_server_protocol::MeshThreadMetadata {
++            node_id: "gpu-node".into(),
++            node_name: "gpuplct".into(),
++            home_dir: "/home/remote".into(),
++            connection_status: "offline".into(),
++            is_local: false,
++        }),
++    });
++    let original_cwd = remote.cwd.clone();
++    let mut view = app.agents_overview_view(vec![local, remote], Some(remote_id));
++    let rendered = screen(&view, 180, 30);
++    assert!(
++        rendered.contains("gpuplct:~/projects/example"),
++        "{rendered}"
++    );
++    assert!(rendered.contains("Offline"), "{rendered}");
++    assert!(rendered.contains("Host: gpuplct"), "{rendered}");
++    assert!(rendered.contains("Node: gpu-node"), "{rendered}");
++    assert!(rendered.contains(&remote_id.to_string()), "{rendered}");
++    assert!(rendered.contains("Task state: Ready"), "{rendered}");
++    assert_eq!(
++        view.rows
++            .iter()
++            .find(|row| row.thread_id == remote_id)
++            .unwrap()
++            .thread
++            .cwd,
++        original_cwd
++    );
++    assert_eq!(view.thread_ids().len(), 2);
++    view.handle_key_event(KeyCode::F(6).into());
++    let local_screen = screen(&view, 180, 30);
++    assert!(local_screen.contains("Local Mesh test"), "{local_screen}");
++    assert!(!local_screen.contains("Remote Mesh test"), "{local_screen}");
++    view.handle_key_event(KeyCode::F(6).into());
++    let global_screen = screen(&view, 180, 30);
++    assert!(
++        global_screen.contains("Remote Mesh test"),
++        "{global_screen}"
++    );
++    app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Host;
++    let hosts = screen(&view, 180, 30);
++    assert!(hosts.contains("Group: Host"), "{hosts}");
++    assert!(hosts.contains("gpuplct"), "{hosts}");
++}
++
+ #[tokio::test]
+ async fn live_center_keeps_status_order_across_progress_refreshes() {
+     let mut app = make_test_app_with_chat().await;
+diff --git a/codex-rs/tui/src/app/agents_overview_actions_tests.rs b/codex-rs/tui/src/app/agents_overview_actions_tests.rs
+index 52e4354f0f..eccc5afebc 100644
+--- a/codex-rs/tui/src/app/agents_overview_actions_tests.rs
++++ b/codex-rs/tui/src/app/agents_overview_actions_tests.rs
+@@ -433,8 +433,12 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
+                     view.handle_key_event(KeyCode::Down.into());
+                 }
+                 let expected = match (grouping, filtered) {
+-                    (AgentsOverviewGrouping::Status, false) => vec![3, 2, 1, 4],
+-                    (AgentsOverviewGrouping::Status, true) => vec![3, 1, 4],
++                    (AgentsOverviewGrouping::Status | AgentsOverviewGrouping::Host, false) => {
++                        vec![3, 2, 1, 4]
++                    }
++                    (AgentsOverviewGrouping::Status | AgentsOverviewGrouping::Host, true) => {
++                        vec![3, 1, 4]
++                    }
+                     (
+                         AgentsOverviewGrouping::Project
+                         | AgentsOverviewGrouping::Directory
+@@ -645,7 +649,7 @@ async fn external_removals_preserve_adjacent_selection() {
+                 Some(&ids[2])
+             );
+             let expected = match grouping {
+-                AgentsOverviewGrouping::Status => [ids[0], ids[3]],
++                AgentsOverviewGrouping::Status | AgentsOverviewGrouping::Host => [ids[0], ids[3]],
+                 AgentsOverviewGrouping::Project
+                 | AgentsOverviewGrouping::Directory
+                 | AgentsOverviewGrouping::Model => [ids[3], ids[0]],
+@@ -755,8 +759,12 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()>
+             app.chat_widget.show_bottom_pane_view(Box::new(view));
+             let expected = match (grouping, filtered) {
+                 // Status displays tasks newest first: 4, 3, 2, 1.
+-                (AgentsOverviewGrouping::Status, false) => vec![3, 2, 1, 4],
+-                (AgentsOverviewGrouping::Status, true) => vec![3, 1, 4],
++                (AgentsOverviewGrouping::Status | AgentsOverviewGrouping::Host, false) => {
++                    vec![3, 2, 1, 4]
++                }
++                (AgentsOverviewGrouping::Status | AgentsOverviewGrouping::Host, true) => {
++                    vec![3, 1, 4]
++                }
+                 (
+                     AgentsOverviewGrouping::Project
+                     | AgentsOverviewGrouping::Directory
+diff --git a/codex-rs/tui/src/app/agents_overview_grouping.rs b/codex-rs/tui/src/app/agents_overview_grouping.rs
+index 5d093f402d..eaa12ecf51 100644
+--- a/codex-rs/tui/src/app/agents_overview_grouping.rs
++++ b/codex-rs/tui/src/app/agents_overview_grouping.rs
+@@ -16,6 +16,7 @@ pub(in crate::app) enum AgentsOverviewGrouping {
+     Directory,
+     Status,
+     Model,
++    Host,
+ }
+ 
+ impl From<codex_config::types::AgentsOverviewGrouping> for AgentsOverviewGrouping {
+@@ -32,7 +33,7 @@ impl AgentsOverviewGrouping {
+     pub(super) fn persisted(self) -> Option<codex_config::types::AgentsOverviewGrouping> {
+         match self {
+             Self::Project => Some(codex_config::types::AgentsOverviewGrouping::Project),
+-            Self::Directory => None,
++            Self::Directory | Self::Host => None,
+             Self::Status => Some(codex_config::types::AgentsOverviewGrouping::Status),
+             Self::Model => Some(codex_config::types::AgentsOverviewGrouping::Model),
+         }
+@@ -98,6 +99,12 @@ impl AgentsOverviewView {
+                     std::cmp::Reverse(self.rows[*index].thread.updated_at),
+                 )
+             }),
++            AgentsOverviewGrouping::Host => visible.sort_by_key(|index| {
++                (
++                    crate::mesh::host_label(&self.rows[*index].thread),
++                    std::cmp::Reverse(self.rows[*index].thread.updated_at),
++                )
++            }),
+         }
+         pinned.extend(visible);
+         pinned
+@@ -123,6 +130,10 @@ impl AgentsOverviewView {
+             AgentsOverviewGrouping::Model => {
+                 model_name(&self.rows[left].thread) == model_name(&self.rows[right].thread)
+             }
++            AgentsOverviewGrouping::Host => {
++                crate::mesh::node_key(&self.rows[left].thread)
++                    == crate::mesh::node_key(&self.rows[right].thread)
++            }
+         }
+     }
+ }
+diff --git a/codex-rs/tui/src/app/agents_overview_view.rs b/codex-rs/tui/src/app/agents_overview_view.rs
+index f7752f44cb..f22a8bf18e 100644
+--- a/codex-rs/tui/src/app/agents_overview_view.rs
++++ b/codex-rs/tui/src/app/agents_overview_view.rs
+@@ -128,26 +128,45 @@ fn display_title(thread: &Thread) -> &str {
+ 
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ struct AgentsOverviewProjectGroup {
+-    key: (PathBuf, PathBuf),
++    key: (String, PathBuf, PathBuf),
+     heading: PathBuf,
++    remote_label: Option<String>,
+ }
+ 
+ impl AgentsOverviewProjectGroup {
+     fn for_thread(thread: &Thread, worktrees_enabled: bool) -> Self {
++        if crate::mesh::is_remote(thread) {
++            return Self {
++                key: (
++                    crate::mesh::node_key(thread).to_owned(),
++                    thread.cwd.to_path_buf(),
++                    PathBuf::new(),
++                ),
++                heading: thread.cwd.to_path_buf(),
++                remote_label: Some(crate::mesh::project_label(thread)),
++            };
++        }
+         if worktrees_enabled
+             && let Some(identity) = codex_git_utils::repository_identity(thread.cwd.as_path())
+         {
+             Self {
+                 key: (
++                    crate::mesh::node_key(thread).to_owned(),
+                     identity.common_dir.into_path_buf(),
+                     identity.relative_cwd.clone(),
+                 ),
+                 heading: identity.primary_root.as_path().join(identity.relative_cwd),
++                remote_label: None,
+             }
+         } else {
+             Self {
+-                key: (thread.cwd.to_path_buf(), PathBuf::new()),
++                key: (
++                    crate::mesh::node_key(thread).to_owned(),
++                    thread.cwd.to_path_buf(),
++                    PathBuf::new(),
++                ),
+                 heading: thread.cwd.to_path_buf(),
++                remote_label: None,
+             }
+         }
+     }
+@@ -182,6 +201,7 @@ pub(super) struct AgentsOverviewViewState {
+     browse_selection: Option<ThreadId>,
+     searching: bool,
+     pub(super) grouping: AgentsOverviewGrouping,
++    pub(super) mesh_local_only: bool,
+     pub(super) rename_target: Option<ThreadId>,
+     // The picker can finish this retained view when it selects the already active session.
+     pub(super) completion: Option<ViewCompletion>,
+@@ -208,6 +228,9 @@ impl AgentsOverviewViewState {
+     }
+ 
+     fn includes_row(&self, row: &AgentsOverviewRow) -> bool {
++        if self.mesh_local_only && crate::mesh::is_remote(&row.thread) {
++            return false;
++        }
+         row.search_id.is_none()
+             || row.search_id == self.history.as_ref().map(|search| search.id)
+             || self.rename_target == Some(row.thread_id)
+@@ -230,7 +253,7 @@ pub(super) struct AgentsOverviewView {
+     use_theme_colors: bool,
+     pub(super) rows: Vec<AgentsOverviewRow>,
+     project_groups: Vec<AgentsOverviewProjectGroup>,
+-    directory_group_keys: Vec<PathBuf>,
++    directory_group_keys: Vec<(String, PathBuf)>,
+     pub(super) pinned_thread_ranks: Option<HashMap<ThreadId, usize>>,
+     pub(super) pin_action_supported: bool,
+     pub(super) pin_action_pending: bool,
+@@ -271,7 +294,15 @@ impl AgentsOverviewView {
+             .collect();
+         let directory_group_keys = rows
+             .iter()
+-            .map(|row| directory_group_key(row.thread.cwd.as_path(), worktrees_enabled))
++            .map(|row| {
++                (
++                    crate::mesh::node_key(&row.thread).to_owned(),
++                    directory_group_key(
++                        row.thread.cwd.as_path(),
++                        worktrees_enabled && !crate::mesh::is_remote(&row.thread),
++                    ),
++                )
++            })
+             .collect();
+         let center_shortcut_keys = crate::keymap::keymap_action_ids()
+             .filter(|action| matches!(action.context, KeymapContext::List | KeymapContext::Agents))
+@@ -481,6 +512,9 @@ impl AgentsOverviewView {
+     }
+ 
+     fn status(row: &AgentsOverviewRow) -> (&'static str, Span<'static>) {
++        if crate::mesh::offline(&row.thread) {
++            return ("Offline", "○".dim());
++        }
+         match row.group {
+             AgentsOverviewGroup::NeedsYou
+                 if row.thread.status == ThreadStatus::SystemError && !is_subagent(&row.thread) =>
+@@ -533,8 +567,18 @@ impl AgentsOverviewView {
+             reasoning,
+             Line::default(),
+             Line::from("Project".dim()),
+-            Line::from(row.thread.cwd.to_string()),
++            Line::from(crate::mesh::project_label(&row.thread)),
+         ];
++        if let Some(mesh) = crate::mesh::metadata(&row.thread) {
++            lines.extend([
++                Line::default(),
++                Line::from(format!("Host: {}", crate::mesh::host_label(&row.thread))),
++                Line::from(format!("Node: {}", mesh.node_id)),
++                Line::from("Session".dim()),
++                Line::from(row.thread.id.clone()),
++                Line::from(format!("Task state: {}", row.group.label())),
++            ]);
++        }
+         lines.extend(row.details.usage_lines.clone());
+         if let Some(branch) = row
+             .thread
+@@ -570,7 +614,7 @@ impl AgentsOverviewView {
+                 preview => preview,
+             },
+             Some(width),
+-            Some(row.thread.cwd.as_path()),
++            (!crate::mesh::is_remote(&row.thread)).then(|| row.thread.cwd.as_path()),
+         );
+         let mut prompt = wrap(prompt);
+         if prompt.len() > 2 {
+@@ -591,7 +635,7 @@ impl AgentsOverviewView {
+                     crate::markdown_render::render_markdown_lines_with_width_and_cwd(
+                         &crate::markdown::normalize_markdown_for_rendering(message),
+                         Some(width),
+-                        Some(cwd.as_path()),
++                        (!crate::mesh::is_remote(&row.thread)).then(|| cwd.as_path()),
+                     ),
+                 );
+             }
+@@ -778,7 +822,17 @@ impl BottomPaneView for AgentsOverviewView {
+                 AgentsOverviewGrouping::Project => AgentsOverviewGrouping::Directory,
+                 AgentsOverviewGrouping::Directory => AgentsOverviewGrouping::Status,
+                 AgentsOverviewGrouping::Status => AgentsOverviewGrouping::Model,
+-                AgentsOverviewGrouping::Model => AgentsOverviewGrouping::Project,
++                AgentsOverviewGrouping::Model
++                    if self
++                        .rows
++                        .iter()
++                        .any(|row| crate::mesh::metadata(&row.thread).is_some()) =>
++                {
++                    AgentsOverviewGrouping::Host
++                }
++                AgentsOverviewGrouping::Model | AgentsOverviewGrouping::Host => {
++                    AgentsOverviewGrouping::Project
++                }
+             };
+             if let Some(grouping) = state.grouping.persisted() {
+                 self.app_event_tx
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index cb2bcc87f2..55288c9b6a 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -141,6 +141,7 @@ mod device_login;
+ mod experimental_features;
+ mod image_decode;
+ mod markdown_copy;
++mod mesh;
+ mod permission_discovery;
+ mod pets;
+ mod realtime_call;
+diff --git a/codex-rs/tui/src/mesh.rs b/codex-rs/tui/src/mesh.rs
+new file mode 100644
+index 0000000000..c961ae0bd5
+--- /dev/null
++++ b/codex-rs/tui/src/mesh.rs
+@@ -0,0 +1,106 @@
++//! Mesh labels are display strings, never executable or client-local paths.
++
++use codex_app_server_protocol::MeshThreadMetadata;
++use codex_app_server_protocol::Thread;
++
++pub(crate) fn metadata(thread: &Thread) -> Option<&MeshThreadMetadata> {
++    thread.extra.as_ref()?.mesh.as_ref()
++}
++
++pub(crate) fn is_remote(thread: &Thread) -> bool {
++    metadata(thread).is_some_and(|mesh| !mesh.is_local)
++}
++
++pub(crate) fn node_key(thread: &Thread) -> &str {
++    metadata(thread).map_or("", |mesh| mesh.node_id.as_str())
++}
++
++pub(crate) fn host_label(thread: &Thread) -> String {
++    metadata(thread).map_or_else(|| "Local".to_owned(), |mesh| clean(&mesh.node_name))
++}
++
++pub(crate) fn offline(thread: &Thread) -> bool {
++    metadata(thread).is_some_and(|mesh| mesh.connection_status != "online")
++}
++
++pub(crate) fn project_label(thread: &Thread) -> String {
++    match metadata(thread).filter(|mesh| !mesh.is_local) {
++        Some(mesh) => remote_project_label(mesh, thread.cwd.as_str()),
++        None => thread.cwd.to_string(),
++    }
++}
++
++fn clean(text: &str) -> String {
++    text.chars().filter(|ch| !ch.is_control()).collect()
++}
++
++fn remote_project_label(mesh: &MeshThreadMetadata, cwd: &str) -> String {
++    // This is a remote POSIX path. Do not canonicalize against the client's filesystem.
++    let home = mesh.home_dir.trim_end_matches('/');
++    let path = if !home.is_empty() && cwd == home {
++        "~".to_owned()
++    } else if !home.is_empty()
++        && let Some(relative) = cwd
++            .strip_prefix(home)
++            .and_then(|path| path.strip_prefix('/'))
++    {
++        format!("~/{relative}")
++    } else {
++        cwd.to_owned()
++    };
++    format!("{}:{}", clean(&mesh.node_name), clean(&path))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn node(home: &str) -> MeshThreadMetadata {
++        MeshThreadMetadata {
++            node_id: "gpu-node".into(),
++            node_name: "gpuplct".into(),
++            home_dir: home.into(),
++            connection_status: "online".into(),
++            is_local: false,
++        }
++    }
++
++    #[test]
++    fn mesh_remote_project_uses_remote_home() {
++        assert_eq!(
++            remote_project_label(&node("/home/remote"), "/home/remote/projects/example"),
++            "gpuplct:~/projects/example"
++        );
++        assert_eq!(
++            remote_project_label(&node("/home/remote/"), "/home/remote"),
++            "gpuplct:~"
++        );
++    }
++
++    #[test]
++    fn mesh_remote_project_preserves_absolute_paths_outside_home() {
++        let mesh = node("/home/remote");
++        assert_eq!(
++            remote_project_label(&mesh, "/data/projects/example"),
++            "gpuplct:/data/projects/example"
++        );
++        assert_eq!(
++            remote_project_label(&mesh, "/home/remote-other/project"),
++            "gpuplct:/home/remote-other/project"
++        );
++        assert_eq!(
++            remote_project_label(&node(""), "/data/project"),
++            "gpuplct:/data/project"
++        );
++    }
++
++    #[test]
++    fn mesh_display_removes_terminal_control_characters() {
++        let mut mesh = node("/home/remote");
++        mesh.node_name = "gpu\nplct".into();
++        assert_eq!(
++            remote_project_label(&mesh, "/data/\u{1b}project"),
++            "gpuplct:/data/project"
++        );
++    }
++}
