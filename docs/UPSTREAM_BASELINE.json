@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/openai/codex",
+  "tag": "rust-v0.173.0",
+  "commit": "fcff6f6317b59220fa4a928b10c8f75cc706960d",
+  "commit_date": "2026-12-01",
+  "survey_date": "2026-12-04",
+  "installed_cli_version_ascend": "0.173.0",
+  "observed_existing_daemon_version_ascend": "0.174.0",
+  "source_directory": "upstream/codex",
+  "license": "Apache-2.0; retain upstream LICENSE and NOTICE when redistributing",
+  "rust_toolchain": "1.99.1",
+  "selection_reason": "Matches the installed CLI and provides native remote TUI, command center, shared daemon, dynamic tools and typed App Server protocol. Pin the release rather than a moving main branch.",
+  "existing_daemon_policy": "Read-only survey only; never restart or take over the existing daemon or development session. Use a project-owned App Server for verification."
+}

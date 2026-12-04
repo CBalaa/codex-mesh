@@ -1,0 +1,8 @@
+/target/
+/upstream/
+/.mesh/
+/artifacts/
+__pycache__/
+*.sqlite*
+*.token
+.env
