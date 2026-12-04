@@ -1,6 +1,7 @@
 mod appserver;
 mod bridge;
 mod hub;
+mod native_thread;
 mod node;
 
 use anyhow::{Context, Result};
@@ -40,6 +41,9 @@ enum Command {
         token_file: PathBuf,
         #[arg(long)]
         node: String,
+        /// Node identity of this terminal's machine, independent of the initial target.
+        #[arg(long)]
+        viewer_node: Option<String>,
         /// Restrict the native command center to the initial destination Node.
         #[arg(long)]
         node_only: bool,
@@ -84,6 +88,7 @@ async fn main() -> Result<()> {
             hub,
             token_file,
             node: target,
+            viewer_node,
             node_only,
             codex,
             args,
@@ -91,6 +96,7 @@ async fn main() -> Result<()> {
             node::validate_url(&hub)?;
             node::validate_private_file(&token_file)?;
             let token = std::fs::read_to_string(token_file)?;
+            let viewer = viewer_node_id(&hub, token.trim(), viewer_node.as_deref()).await?;
             let mut endpoint = reqwest::Url::parse(&hub)?;
             let scheme = if matches!(endpoint.scheme(), "wss" | "https") {
                 "wss"
@@ -105,12 +111,18 @@ async fn main() -> Result<()> {
                 .query_pairs_mut()
                 .clear()
                 .append_pair("node_id", &target);
+            endpoint
+                .query_pairs_mut()
+                .append_pair("viewer_node_id", &viewer);
             if !node_only {
                 endpoint.query_pairs_mut().append_pair("global", "true");
             }
             let (local_address, bridge) =
                 bridge::listen(endpoint.to_string(), token.trim().to_owned()).await?;
             let local_endpoint = format!("ws://{local_address}");
+            let existing_no_proxy = std::env::var("NO_PROXY")
+                .or_else(|_| std::env::var("no_proxy"))
+                .ok();
             let status = tokio::process::Command::new(codex)
                 .args([
                     "--remote",
@@ -120,6 +132,10 @@ async fn main() -> Result<()> {
                 ])
                 .args(args)
                 .env("CODEX_MESH_CLIENT_TOKEN", token.trim())
+                .env(
+                    "NO_PROXY",
+                    bridge::loopback_no_proxy(existing_no_proxy.as_deref()),
+                )
                 .status()
                 .await?;
             bridge.abort();
@@ -160,4 +176,54 @@ async fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+async fn viewer_node_id(hub: &str, token: &str, requested: Option<&str>) -> Result<String> {
+    let mut endpoint = reqwest::Url::parse(hub)?;
+    let scheme = if matches!(endpoint.scheme(), "wss" | "https") {
+        "https"
+    } else {
+        "http"
+    };
+    endpoint
+        .set_scheme(scheme)
+        .map_err(|()| anyhow::anyhow!("invalid Hub scheme"))?;
+    endpoint.set_path("/v1/rpc");
+    endpoint.set_query(None);
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()?
+        .post(endpoint)
+        .bearer_auth(token)
+        .json(&serde_json::json!({"id":"viewer","method":"mesh.list_nodes","params":{}}))
+        .send()
+        .await;
+    let nodes = match response {
+        Ok(response) => response.json::<Value>().await.ok(),
+        Err(_) => None,
+    };
+    let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+    let viewer_home = std::env::var("HOME").unwrap_or_default();
+    let matched = nodes
+        .as_ref()
+        .and_then(|v| v["result"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|node| match requested {
+            Some(query) => node["node_id"] == query || node["node_name"] == query,
+            None => node["hostname"] == hostname.trim() && node["home_dir"] == viewer_home,
+        })
+        .collect::<Vec<_>>();
+    if matched.len() == 1 {
+        return Ok(matched[0]["node_id"].as_str().unwrap_or("").into());
+    }
+    if let Some(query) = requested {
+        if uuid::Uuid::parse_str(query).is_ok() {
+            return Ok(query.into());
+        }
+        anyhow::bail!("viewer Node name must resolve uniquely; use a persistent Node UUID");
+    }
+    // A terminal that is not a registered Node has no local cluster rows.
+    Ok(String::new())
 }

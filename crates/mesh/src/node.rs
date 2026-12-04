@@ -21,6 +21,11 @@ pub struct NodeConfig {
     pub state_dir: PathBuf,
     #[serde(default = "default_codex")]
     pub codex: String,
+    /// Attach to the same native runtime as existing clients; never duplicate it.
+    #[serde(default)]
+    pub app_server_endpoint: Option<String>,
+    #[serde(default)]
+    pub app_server_token_file: Option<PathBuf>,
     pub allowed_directories: Vec<PathBuf>,
     #[serde(default = "default_max_agents")]
     pub max_agents: usize,
@@ -32,6 +37,13 @@ pub struct NodeConfig {
 
 fn default_codex() -> String {
     "codex".into()
+}
+
+const MESH_WAKE_POLICY: &str = include_str!("../../../docs/MESH_POLICY.md");
+
+fn append_mesh_policy(params: &mut Value) {
+    let prior = params["developerInstructions"].as_str().unwrap_or("");
+    params["developerInstructions"] = json!(format!("{prior}\n\n{}", MESH_WAKE_POLICY.trim()));
 }
 fn default_max_agents() -> usize {
     16
@@ -295,9 +307,42 @@ struct Node {
     mutation: tokio::sync::Mutex<()>,
     thread_gates: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     wake_signal: tokio::sync::Notify,
+    hub_clock: Mutex<(i64, std::time::Instant)>,
 }
 
 impl Node {
+    fn mark_mesh_policy(&self, id: &str) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        let stored: String = db.query_row(
+            "SELECT agent FROM sessions WHERE session_id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        let mut agent: Value = serde_json::from_str(&stored)?;
+        agent["mesh_policy_version"] = json!(1);
+        db.execute(
+            "UPDATE sessions SET agent=?2 WHERE session_id=?1",
+            params![id, agent.to_string()],
+        )?;
+        Ok(())
+    }
+    fn peer_output_supported(&self) -> bool {
+        self.app.initialization()["meshCapabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.iter().any(|cap| cap == "tool_output_call_id"))
+    }
+
+    fn hub_now(&self) -> i64 {
+        let (epoch, instant) = *self.hub_clock.lock().unwrap();
+        epoch.saturating_add(instant.elapsed().as_secs() as i64)
+    }
+
+    fn synchronize_hub_clock(&self, response: &Value) {
+        if let Some(time) = response["time"].as_i64() {
+            *self.hub_clock.lock().unwrap() = (time, std::time::Instant::now());
+        }
+    }
+
     async fn thread_gate(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.thread_gates
             .lock()
@@ -461,12 +506,16 @@ impl Node {
         }
         if let Some(model) = response.get("model").filter(|v| !v.is_null()) {
             agent["model"] = model.clone();
+        } else if !thread["model"].is_null() {
+            agent["model"] = thread["model"].clone();
         }
         if let Some(effort) = response.get("reasoningEffort").filter(|v| !v.is_null()) {
             agent["reasoning_effort"] = effort.clone();
         }
         if let Some(effort) = response.get("effort").filter(|v| !v.is_null()) {
             agent["reasoning_effort"] = effort.clone();
+        } else if !thread["reasoningEffort"].is_null() {
+            agent["reasoning_effort"] = thread["reasoningEffort"].clone();
         }
         if let Some(created) = thread["createdAt"].as_i64() {
             agent["created_at"] = json!(created);
@@ -537,6 +586,9 @@ impl Node {
                 .map(|r| r["thread"].clone())
                 .unwrap_or_else(|_| agent["native_thread"].clone());
             if !thread.is_object() {
+                continue;
+            }
+            if !crate::native_thread::matches(&thread, p) {
                 continue;
             }
             if let Some(query) = p["searchTerm"].as_str() {
@@ -623,6 +675,11 @@ impl Node {
                 self.owned(id)?,
                 "thread not managed by this Node; explicitly join with verified ownership first"
             );
+            if method == "thread/unsubscribe" && self.joined(id)? {
+                // The virtual frontend detaches; Node keeps the joined runtime
+                // subscribed so closing a TUI cannot tear down its active turn.
+                return Ok(json!({"status":"unsubscribed"}));
+            }
         }
         if matches!(method, "thread/start" | "thread/fork") {
             let _guard = self.mutation.lock().await;
@@ -666,9 +723,17 @@ impl Node {
                     p["approvalPolicy"] = json!("on-request");
                 }
                 p["dynamicTools"] = tools();
+                append_mesh_policy(&mut p);
             }
             let result = self.app.call(method, p).await?;
             self.remember(&result["thread"], &result, false)?;
+            if method == "thread/start" {
+                self.mark_mesh_policy(
+                    result["thread"]["id"]
+                        .as_str()
+                        .context("native ID missing")?,
+                )?;
+            }
             return Ok(result);
         }
         ensure!(
@@ -733,15 +798,35 @@ impl Node {
             "node.native" => self.native(p["request"].clone()).await,
             "node.join" => {
                 let id = p["session_id"].as_str().context("missing session_id")?;
-                ensure!(
-                    self.owned(id)?,
-                    "external live ownership not verified; join only Node-created or previously enrolled sessions"
-                );
+                if !self.owned(id)? {
+                    ensure!(
+                        self.config.app_server_endpoint.is_some(),
+                        "foreign session ownership unknown; attach Node to the existing shared App Server first"
+                    );
+                    let loaded = self.app.call("thread/loaded/list", json!({})).await?;
+                    ensure!(
+                        loaded["data"]
+                            .as_array()
+                            .is_some_and(|ids| ids.iter().any(|value| value == id)),
+                        "session is not loaded by the attached App Server; foreign saved sessions require an explicit native restore in that server, never a blind second controller"
+                    );
+                }
                 let result = self
                     .app
                     .call("thread/read", json!({"threadId":id,"includeTurns":false}))
                     .await?;
-                let agent = self.remember(&result["thread"], &result, true)?;
+                self.directory(
+                    result["thread"]["cwd"]
+                        .as_str()
+                        .context("native session cwd missing")?,
+                )?;
+                // A loaded resume subscribes this connection to the SAME actor.
+                // No overrides, replacement history, or second runtime are used.
+                let subscribed = self
+                    .app
+                    .call("thread/resume", json!({"threadId":id,"excludeTurns":true}))
+                    .await?;
+                let agent = self.remember(&subscribed["thread"], &subscribed, true)?;
                 self.publish(agent.clone()).await?;
                 Ok(json!({"session_id":id,"agent":agent}))
             }
@@ -811,6 +896,15 @@ impl Node {
                 &result.context("missing create result")?,
             )?);
         }
+        if p["initial_task"]
+            .as_str()
+            .is_some_and(|task| !task.is_empty())
+        {
+            ensure!(
+                self.peer_output_supported(),
+                "initial peer task requires a native backend advertising tool_output_call_id; no session created"
+            );
+        }
         let cwd = self.directory(p["cwd"].as_str().context("missing cwd")?)?;
         ensure!(
             self.db
@@ -825,7 +919,7 @@ impl Node {
             "INSERT INTO creates(request_id,status) VALUES(?1,'creating')",
             [key],
         )?;
-        let mut args = json!({"cwd":cwd,"sandbox":"read-only","approvalPolicy":"on-request","dynamicTools":tools()});
+        let mut args = json!({"cwd":cwd,"sandbox":"read-only","approvalPolicy":"on-request","dynamicTools":tools(),"developerInstructions":MESH_WAKE_POLICY.trim()});
         if let Some(model) = p.get("model").filter(|v| !v.is_null()) {
             args["model"] = model.clone();
         }
@@ -839,6 +933,7 @@ impl Node {
         let gate = self.thread_gate(id).await;
         let _thread_guard = gate.lock().await;
         self.remember(&result["thread"], &result, true)?;
+        self.mark_mesh_policy(id)?;
         self.db.lock().unwrap().execute(
             "UPDATE creates SET session_id=?2 WHERE request_id=?1",
             params![key, id],
@@ -878,7 +973,7 @@ impl Node {
                 self.prepare_idle(id).await?,
                 "newly created Agent is unexpectedly busy; initial task not injected"
             );
-            self.message_turn_locked(id, json!({"sender_session_id":sender,"content":task,"message_type":"request","source":"mesh_remote_create"})).await?;
+            self.message_turn_locked(id, json!({"message_id":format!("create:{key}"),"sender_session_id":sender,"recipient_session_id":id,"content":task,"message_type":"request","source":"mesh_remote_create"})).await?;
         }
         Ok(out)
     }
@@ -912,8 +1007,21 @@ impl Node {
     }
 
     async fn message_turn_locked(&self, id: &str, message: Value) -> Result<Value> {
+        use sha2::{Digest, Sha256};
+        ensure!(
+            self.peer_output_supported(),
+            "native backend does not support correlated peer tool output; message stays queued"
+        );
+        let call_id = format!(
+            "mesh_{:x}",
+            Sha256::digest(format!("{id}:{}", message["message_id"]))
+        );
+        self.app.call("thread/inject_items",json!({"threadId":id,"items":[{
+            "type":"function_call","call_id":call_id,"name":"mesh_get_messages","arguments":"{}"
+        }]})).await?;
+        let output = json!({"source":"Mesh Node host inbox receipt","host_injected":true,"messages":[{"message":message,"stage":"node_received"}]});
         let result=self.app.call("turn/start",json!({"threadId":id,"input":[],"turnTrigger":"mesh_request",
-            "toolOutput":{"namespace":"mesh","name":"mesh_message","output":message.to_string(),"retain":false}})).await?;
+            "toolOutput":{"callId":call_id,"name":"mesh_get_messages","output":output.to_string(),"retain":false}})).await?;
         self.busy.lock().await.insert(id.into());
         let _ = self.update_task(id, "working", None).await;
         Ok(result)
@@ -1057,6 +1165,17 @@ impl Node {
     }
 
     async fn wake_recipient(&self, session: &str) -> Result<()> {
+        if !self.peer_output_supported() {
+            return Ok(());
+        }
+        let policy: String = self.db.lock().unwrap().query_row(
+            "SELECT agent FROM sessions WHERE session_id=?1",
+            [session],
+            |r| r.get(0),
+        )?;
+        if serde_json::from_str::<Value>(&policy)?["mesh_policy_version"] != 1 {
+            return Ok(());
+        }
         let gate = self.thread_gate(session).await;
         let _guard = gate.lock().await;
         if !self.joined(session)? {
@@ -1076,7 +1195,7 @@ impl Node {
             if state != "received" {
                 return Ok(());
             } // Never replay ambiguous or active native work.
-            if message["expires_at"].as_i64().unwrap_or(0) <= now() {
+            if message["expires_at"].as_i64().unwrap_or(0) <= self.hub_now() {
                 self.db.lock().unwrap().execute(
                     "UPDATE deliveries SET status='expired' WHERE message_id=?1",
                     [&id],
@@ -1146,7 +1265,6 @@ impl Node {
         let id = p["threadId"]
             .as_str()
             .context("tool callback lacks native threadId")?;
-        ensure!(self.owned(id)?, "tool caller thread not owned by Node");
         let name = p["tool"]
             .as_str()
             .context("tool callback lacks tool name")?;
@@ -1158,13 +1276,14 @@ impl Node {
                 "sender identity must not be supplied by model"
             );
         }
+        if name == "mesh_join" {
+            return self.dispatch("node.join", json!({"session_id":id})).await;
+        }
+        ensure!(self.owned(id)?, "tool caller thread not owned by Node");
         if name == "mesh_whoami" {
             return Ok(
                 json!({"session_id":id,"node_id":self.config.node_id,"node_name":self.config.node_name}),
             );
-        }
-        if name == "mesh_join" {
-            return self.dispatch("node.join", json!({"session_id":id})).await;
         }
         if name == "mesh_leave" {
             let result = self.hub("mesh.leave", json!({"session_id":id})).await?;
@@ -1354,7 +1473,12 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
             )?;
         }
     }
-    let (app, mut requests) = AppServer::spawn(&config.codex).await?;
+    let (app, mut requests) = match &config.app_server_endpoint {
+        Some(endpoint) => {
+            AppServer::connect(endpoint, config.app_server_token_file.as_deref()).await?
+        }
+        None => AppServer::spawn(&config.codex).await?,
+    };
     let node = Arc::new(Node {
         config,
         app,
@@ -1365,6 +1489,7 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         mutation: Default::default(),
         thread_gates: Default::default(),
         wake_signal: Default::default(),
+        hub_clock: Mutex::new((now(), std::time::Instant::now())),
     });
     tokio::spawn(node.clone().wake_worker());
     let requests_node = node.clone();
@@ -1374,6 +1499,29 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
             tokio::spawn(async move {
                 let id = request["id"].clone();
                 if request["method"] == "item/tool/call" {
+                    let tool = request["params"]["tool"].as_str().unwrap_or("");
+                    let namespace = &request["params"]["namespace"];
+                    if !namespace.is_null()
+                        || !matches!(
+                            tool,
+                            "mesh_join"
+                                | "mesh_leave"
+                                | "mesh_whoami"
+                                | "mesh_list_nodes"
+                                | "mesh_list_agents"
+                                | "mesh_get_agent"
+                                | "mesh_send_message"
+                                | "mesh_get_messages"
+                                | "mesh_create_agent"
+                                | "mesh_rename_agent"
+                                | "mesh_get_status"
+                                | "mesh_wait"
+                        )
+                    {
+                        // Shared App Servers broadcast tool requests. Their original
+                        // host owns other tools; racing a failure would break them.
+                        return;
+                    }
                     let out = match node.tool(request["params"].clone()).await {
                         Ok(value) => {
                             json!({"success":true,"contentItems":[{"type":"inputText","text":value.to_string()}]})
@@ -1556,15 +1704,27 @@ async fn connection(node: Arc<Node>) -> Result<()> {
                     // Journal delivery synchronously in WebSocket order before
                     // concurrent control tasks or the wake worker can observe it.
                     if frame["method"] == "node.deliver" {
-                        reader_node.journal_delivery(
+                        let (_, processed) = reader_node.journal_delivery(
                             frame["params"]["message"].clone(),
                             frame["params"]["sequence"].as_i64().unwrap_or(0),
                         )?;
+                        if frame.get("id").is_none() {
+                            // A backlog must not consume the RPC concurrency budget.
+                            // Durable receipt precedes this one-way monotonic ACK.
+                            let message = &frame["params"]["message"];
+                            reader_peer.notify("mesh.ack_message",json!({"session_id":message["recipient_session_id"],
+                                "message_id":message["message_id"],"stage":if processed{"processed"}else{"node_received"}})).await?;
+                            reader_node.wake_signal.notify_one();
+                            continue;
+                        }
                     }
                     let node = reader_node.clone();
                     let tx = reader_peer.tx.clone();
                     if tasks.len() >= 32 {
-                        bail!("Hub exceeded Node routed request concurrency");
+                        if frame.get("id").is_some() {
+                            tx.send(json!({"id":frame["id"],"error":{"code":-32029,"message":"Node routed request concurrency limit reached"}})).await?;
+                        }
+                        continue;
                     }
                     tasks.spawn(async move {
                         let result = node
@@ -1591,14 +1751,15 @@ async fn connection(node: Arc<Node>) -> Result<()> {
     });
     let hello=peer.call("mesh.hello",json!({"protocol_version":1,"node_name":node.config.node_name,
         "hostname":std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim(),"home_dir":std::env::var("HOME").unwrap_or_default(),
-        "capabilities":{"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"cpus":std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),"allowed_directories":node.config.allowed_directories,"max_agents":node.config.max_agents,"native_app_server":true}})).await;
-    if let Err(err) = hello {
+        "capabilities":{"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"cpus":std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),"allowed_directories":node.config.allowed_directories,"max_agents":node.config.max_agents,"native_app_server":true,"native_mesh_capabilities":node.app.initialization()["meshCapabilities"],"automatic_peer_wake":node.config.auto_wake && node.peer_output_supported(),"external_shared_backend":node.config.app_server_endpoint.is_some()}})).await;
+    if let Err(err) = &hello {
         reader.abort();
         writer.abort();
         peer.pending.lock().unwrap().clear();
         *node.peer.write().await = None;
-        return Err(err);
+        bail!("Hub hello failed: {err}");
     }
+    node.synchronize_hub_clock(&hello?);
     let setup = async {
         for agent in node.agents()? {
             node.publish(agent).await?;
@@ -1625,7 +1786,8 @@ async fn connection(node: Arc<Node>) -> Result<()> {
                 !heartbeat_node.app.is_closed(),
                 "project-owned App Server exited"
             );
-            heartbeat_peer.call("mesh.heartbeat", json!({})).await?;
+            let response = heartbeat_peer.call("mesh.heartbeat", json!({})).await?;
+            heartbeat_node.synchronize_hub_clock(&response);
         }
         #[allow(unreachable_code)]
         Ok::<_, anyhow::Error>(())
@@ -1684,6 +1846,8 @@ mod tests {
             token_file: root.join("unused.token"),
             state_dir: root.join("state"),
             codex: "codex".into(),
+            app_server_endpoint: None,
+            app_server_token_file: None,
             allowed_directories: vec![root.join("allowed")],
             max_agents: 16,
             auto_wake: false,

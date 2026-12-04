@@ -240,7 +240,7 @@ def wait_nodes(expected, timeout=60):
     raise RuntimeError("cluster readiness deadline expired: " + str(last_error))
 
 
-def apply(binary):
+def apply(binary, native_codex=None):
     source = Path(binary).resolve(strict=True)
     binary_bytes = source.read_bytes()
     binary_digest = hashlib.sha256(binary_bytes).hexdigest()
@@ -292,6 +292,37 @@ def apply(binary):
     if not local_codex:
         raise RuntimeError("native local codex executable not found")
     remote("gpuplct", ["test", "-x", gpu_codex])
+    native_metadata = None
+    gpu_runtime_path = str(gpu_codex.parent) + ":" + gpu["path"]
+    if native_codex:
+        # A separately named artifact never replaces either machine's codex install.
+        native_source = Path(native_codex).resolve(strict=True)
+        native_bytes = native_source.read_bytes()
+        native_digest = hashlib.sha256(native_bytes).hexdigest()
+        native_staged = staging / ("codex-mesh-native-" + native_digest)
+        if not native_staged.exists():
+            descriptor = os.open(native_staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(native_bytes)
+        if hashlib.sha256(native_staged.read_bytes()).hexdigest() != native_digest:
+            raise RuntimeError("staged native Codex artifact hash mismatch")
+        local_native = local_binary.with_name("codex-mesh-native")
+        native_temporary = local_native.with_name("codex-mesh-native.new-" + uuid.uuid4().hex)
+        shutil.copyfile(native_staged, native_temporary)
+        native_temporary.chmod(0o700)
+        native_temporary.replace(local_native)
+        gpu_native = gpu_binary.with_name("codex-mesh-native")
+        # Destination directory is project-owned and may not exist on a first deployment.
+        remote("gpuplct", ["mkdir", "-p", gpu_native.parent])
+        native_check = install_binary(native_staged, "gpuplct", gpu_native)
+        for license_name, source_name in (("LICENSE-CODEX", "LICENSE"), ("NOTICE-CODEX", "NOTICE")):
+            shutil.copyfile(ROOT / source_name, local_native.parent / license_name)
+            install_remote("gpuplct", [gpu_native.parent],
+                           [entry(gpu_native.parent / license_name, (ROOT / source_name).read_text(), 0o644)], [], [])
+        local_codex, gpu_codex = str(local_native), gpu_native
+        native_metadata = {"sha256": native_digest, "ascend": str(local_native),
+                           "gpuplct": str(gpu_native), "gpuplct_checks": native_check,
+                           "version": run([local_native, "--version"]).stdout.strip()}
     hub_credentials = {"credentials": [
         {"name": name, "role": "node", "node_id": identity[name]["node_id"], "token_sha256": hashlib.sha256(identity[name]["token"].encode()).hexdigest()}
         for name in ("ascend", "gpuplct")
@@ -318,7 +349,7 @@ def apply(binary):
         "CREDENTIALS": systemd_argument(ali_state / "credentials.json"),
         "LOG": str(ali_state / "service.log"),
     })
-    gpu_unit = node_unit(gpu_binary, gpu_state / "config.json", gpu_workspace, gpu_state / "service.log", "gpuplct", str(gpu_codex.parent) + ":" + gpu["path"])
+    gpu_unit = node_unit(gpu_binary, gpu_state / "config.json", gpu_workspace, gpu_state / "service.log", "gpuplct", gpu_runtime_path)
     install_remote("ali", [ali_base, ali_state, ali_binary.parent],
         [entry(ali_state / "credentials.json", json.dumps(hub_credentials))],
         [entry(Path(ali["home"]) / ".config/systemd/user" / HUB_UNIT, hub_unit, 0o644)],
@@ -363,6 +394,7 @@ def apply(binary):
             "gpuplct": {"node_id": identity["gpuplct"]["node_id"], "workspace": str(gpu_workspace), "config": str(gpu_state / "config.json"), "state_dir": str(gpu_state), "binary": str(gpu_binary), "unit": NODE_UNIT},
         },
         "remote_binary_checks": verified,
+        "native_codex": native_metadata,
     }
     private_json(CLUSTER / "manifest.json", manifest)
     for host in ("ali", "gpuplct", None):
@@ -405,10 +437,11 @@ def main():
     action.add_argument("--status", action="store_true", help="read real cluster node metadata")
     action.add_argument("--stop", action="store_true", help="stop managed project test units; keep all state")
     parser.add_argument("--binary", default=str(ROOT / "target/release/codex-mesh"))
+    parser.add_argument("--native-codex", help="separate patched native Codex artifact for both Nodes; never replaces installed codex")
     args = parser.parse_args()
     try:
         if args.apply:
-            apply(args.binary)
+            apply(args.binary, args.native_codex)
         elif args.status:
             print(json.dumps(rpc("mesh.list_nodes"), indent=2))
         else:

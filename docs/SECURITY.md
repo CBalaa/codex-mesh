@@ -1,7 +1,8 @@
 # Security model
 
-Status: MVP under development. Implemented controls and acceptance evidence must
-be distinguished; see docs/TEST_REPORT.md for actual test results.
+Status: MVP under development. This document describes current source behavior
+and explicit remaining boundaries. See docs/TEST_REPORT.md for measured runtime,
+model and native TUI evidence; source implementation is not acceptance evidence.
 
 ## Trust boundaries
 
@@ -10,6 +11,25 @@ It does not need Codex, model credentials or access to Node files. Native Codex
 owns authentication, models, sandbox policy, approvals and private histories on
 each Node. Only explicitly joined sessions are advertised. A session UUID is a
 resource address, never a bearer secret or proof of identity.
+
+The Node manages one project-owned shared App Server or attaches to one explicitly
+configured existing endpoint. Unix attachment validates private directory/socket
+ownership and kernel peer UID; network attachment requires a private bearer token
+and loopback ws or verified wss. Connection setup/drop never spawns or kills that
+external server. It can explicitly join a thread proven loaded by that same server
+and resume its known saved catalog IDs. Unknown saved threads first require an
+explicit native restore through their owning server. It never scans private
+histories or attaches the default user daemon/development session implicitly.
+General cross-process ownership migration/detection is not implemented; never
+start a second Codex process for a thread already controlled elsewhere. The Node
+state directory itself has an exclusive process lock.
+
+Metadata joining is distinct from model integration. Imported original sessions
+retain their developer instructions, context and permissions; dynamically adding
+Mesh tools and an additive static wake policy to them remains separate work.
+Native callbacks in shared servers are broadcast to subscribers by upstream, so
+tool namespace ownership must be resolved before advertising arbitrary existing
+sessions as fully tool-capable. A metadata join alone does not establish this.
 
 Nodes have separately provisioned credentials bound to persistent Node UUIDs.
 An authenticated Node may register and assert native sessions only under that
@@ -21,6 +41,7 @@ cryptographic model-invocation attestation is outside this MVP trust model.
 Operators have separate client credentials. An optional per-credential exact
 operation allowlist can restrict discovery/control. Node credentials cannot
 invoke raw native operator control; clients cannot spoof an Agent message sender.
+Discovery-only client subscriptions do not receive native event contents.
 Deletion and permission escalation are not exposed as peer operations.
 
 ## Transport and credentials
@@ -37,40 +58,107 @@ Never put tokens in CLI arguments, Git, screenshots or logs. Never open, copy or
 upload Codex authentication files. Revocation currently requires updating the
 Hub credential file and restarting the project-owned Hub; hot reload is unimplemented.
 
+The local native transport bridge listens only on a random loopback port and
+requires bearer authentication before connecting upstream. It exists because
+native `--remote` rejects the Hub URL's path/query; it relays native JSON frames
+without implementing a new chat UI. The `local` CLI path never contacts Hub.
+
 ## Authorization and execution
 
-Destination Nodes must canonicalize configured workspace roots and requested
-paths, reject traversal and symbolic-link escape, enforce model/resource limits,
-and preserve native permission and approval policies. Approval requests are not
-equivalent to inbox work: a peer message must not approve or bypass a pending
-human decision. Hub routing success is not evidence that these destination checks
-have run; explicit destination tests are required.
+Destination Nodes canonicalize configured workspace roots and requested cwd,
+runtime roots and native filesystem paths. Absolute existing paths must stay
+under a canonical allowlist root; existing traversal/symlink escapes are rejected.
+Raw native filesystem access is currently limited to read-file, read-directory
+and metadata; writes, removal, copy and watching are disabled. This does not yet
+claim descriptor-based protection against concurrent hostile path replacement.
 
-For the early native bridge, one attached controller is admitted per Node.
-Competing native TUI attachments receive 409. This conservative limit avoids
-conflicting approval responses while per-thread/client ownership and replay are
-being implemented. Native server callbacks are transported as requests, not
-silently accepted by Hub. Peer tools never receive a generic remote shell tool.
+The same policy validator covers native starts, resumes, forks, turns and settings:
+unrestricted/external sandboxes, named permission overrides, extra network access,
+custom configuration keys and remote approval-reviewer changes are rejected.
+Writable/runtime roots remain allowlisted. New threads default to read-only and
+on-request approval; operators can explicitly request the permitted workspace-write
+policy. Allowed configuration overrides currently contain only reasoning effort
+and verbosity. Native model availability still comes from the destination's own
+configuration/catalog; a separate administrator model allowlist is not implemented.
+Agent creation is bounded by Node session capacity and Hub creation budgets.
 
-Peer messages retain a real sender ID and message type. They must be rendered or
-injected as peer-origin content, never promoted to developer/system instructions
-or silently relabeled as a human. `notify` must not start inference. Enqueued
-requests may auto-wake only under explicit bounded Node policy. Busy or
-approval-blocked sessions queue by default. Results, ACKs and status events do
-not trigger unbounded reciprocal turns.
+One attached native controller is admitted per Node. Selected frontends lease one
+destination; global frontends lease all known destinations, including offline Nodes.
+Competing native TUI attachments receive 409. Raw native HTTP/control requests
+cannot bypass an attached frontend's lease. Discovery and separately authorized
+peer message/create/rename operations remain available under their own rules.
+This conservative policy does not offer concurrent per-thread native TUI access.
+
+Native server requests are forwarded for user decisions, never automatically
+accepted by Hub. Each frontend maps `(Node ID, native request ID)` to a unique
+approval ID; responses cannot be answered twice or accidentally routed to another
+Node with the same numeric ID. Pending native requests are retained in Node memory
+and replayed after Hub/frontend reconnect or relevant resume/read. Answered/resolved
+IDs are removed. This is pending-decision recovery, not durable replay of every
+streaming event or survival of a native App Server process crash. Authentication
+refresh requests requiring credentials are rejected as local destination work,
+not passed through the Hub for centralized authentication. Peer tools never receive
+a generic raw-native or remote-shell endpoint.
+
+Peer messages retain a real sender ID and message type. They are injected as
+native tool output under an explicit Mesh namespace with the authenticated
+envelope; they are not promoted to developer/system instructions or silently
+relabeled as a human. `notify` does not start inference. Enqueued requests may
+wake only under explicit bounded Node policy. Results, ACKs and status events
+do not start automatic reciprocal turns.
+
+HTTP backends require a valid function-call correlation ID. The pinned native
+extension admits a referenced tool output only for one matching pending function
+call and rejects duplicate completion, mismatched names/namespaces and unknown
+IDs. Support is explicitly advertised as `tool_output_call_id` during native
+initialization; stock servers that omit it must not silently receive the extended
+payload. Opted-in new sessions also receive a static collaboration policy before
+any peer message: handle authenticated peer inbox requests within existing local
+policies and never override higher-priority instructions or approvals. The policy
+is fixed host behavior and contains no peer task content. An eventual existing-
+session attachment must preserve its original developer instructions rather than
+replace them with this policy. Actual host-injection probes are reported
+separately from genuine model-to-model acceptance.
+
+Automatic peer wakes hold the same per-thread gate as native turn control and
+consult actual native state before starting. A queued message cannot steer a
+working thread or bypass a pending approval. The `steer` wire mode is reserved;
+current tools expose enqueue/notify and the Node does not automatically inject
+peer input into an active turn.
 
 ## Availability and replay controls
 
 Hub implements frame/body limits, connection/concurrency limits, WebSocket
 frame-rate bounds, bounded inboxes, message TTL, per-sender message rates and
-per-actor create budgets. Connection generations fence stale Node responses and
-prevent old disconnect cleanup from marking a new connection offline. Message
-IDs and native create request IDs are durable idempotency keys. Receipt and
-processing are separate states. After uncertain native execution, reconciliation
-must precede replay; a network timeout is not proof that no session/turn exists.
+per-actor create budgets. Creation ancestry is bounded using stored creator
+metadata, which does not confer a master role. Connection generations fence
+stale Node responses and prevent old disconnect cleanup from marking a newer
+connection offline. Message IDs and native create request IDs are durable
+idempotency keys. Receipt and processing are separate states.
+
+The Node commits automatic dispatch before sending native input, counts it against
+a persisted lifetime per-Agent wake budget, and links a confirmed response to the
+real turn ID. Receipt ACKs mean durable local storage. Processing ACKs require
+a matching completed native turn, including inbox data read by tools in that turn.
+Interrupted/failed turns remain distinct. Uncertain dispatches deliberately block
+further automatic requests for that recipient until explicit reconciliation; this
+trades unattended availability for avoiding duplicated native execution. There is
+no exactly-once execution claim. Expired, notify, result, reply, progress and error
+messages never consume an automatic inference turn by themselves. A network
+timeout is not proof that no session or turn exists.
+
+Global lists use only explicitly joined cached native metadata, with hydrated
+turns removed. Host/home/connectivity are separate display metadata under
+`Thread.extra.mesh`; real IDs and cwd paths are unchanged. Remote paths are
+formatted against the remote home and do not become local executable paths.
+Actual thread RPCs route to the owning Node; threadless FS/model/config operations
+use the frontend's active Node. Full native compatibility and concurrent switching
+still require real terminal acceptance tests, not only JSON-RPC unit tests.
 
 SQLite audit records operation and outcome, not message bodies or tokens. Runtime
 databases are private state, excluded from Git. Operational retention/backup,
-credential rotation automation, complete per-thread controller leases and robust
-TLS termination are still deployment work; do not infer production hardening
-from a successful local integration test.
+credential rotation automation, fine-grained per-thread multi-client leases,
+complete event replay, large offline replay/load admission and robust TLS
+termination remain work or verification gaps. Local Node expiry checks are still
+clock-sensitive even though Hub heartbeat timestamps are authoritative. Do not
+infer production hardening or completed acceptance from a successful local test.

@@ -19,6 +19,26 @@ struct Bridge {
     token: String,
 }
 
+/// Keep the native client's ephemeral loopback transport out of ambient proxies.
+/// This is passed only to the TUI subprocess; Node model/provider settings are unchanged.
+pub fn loopback_no_proxy(existing: Option<&str>) -> String {
+    let mut entries: Vec<&str> = existing
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    if entries.contains(&"*") {
+        return existing.unwrap_or("*").to_owned();
+    }
+    for host in ["127.0.0.1", "localhost", "::1"] {
+        if !entries.contains(&host) {
+            entries.push(host);
+        }
+    }
+    entries.join(",")
+}
+
 pub async fn listen(
     endpoint: String,
     token: String,
@@ -118,6 +138,16 @@ async fn relay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_loopback_bypasses_preserve_existing_proxy_exceptions() {
+        assert_eq!(loopback_no_proxy(None), "127.0.0.1,localhost,::1");
+        assert_eq!(
+            loopback_no_proxy(Some("internal.example,127.0.0.1")),
+            "internal.example,127.0.0.1,localhost,::1"
+        );
+        assert_eq!(loopback_no_proxy(Some("*")), "*");
+    }
     #[tokio::test]
     async fn unauthenticated_native_clients_cannot_reach_the_hub() {
         let (address, server) = listen(

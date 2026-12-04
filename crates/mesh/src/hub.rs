@@ -582,7 +582,7 @@ impl Hub {
                 let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
                 db.execute("UPDATE nodes SET hostname=?1,home_dir=?2,metadata=?3,online=1,last_seen=?4 WHERE node_id=?5",params![hostname,home,capabilities.to_string(),now(),node])?;
                 Ok(
-                    json!({"protocol_version":1,"node_id":node,"generation":actor.generation,"heartbeat_interval_seconds":10,"capabilities":["messages","native_rpc","fencing","durable_inbox"]}),
+                    json!({"protocol_version":1,"node_id":node,"generation":actor.generation,"time":now(),"heartbeat_interval_seconds":10,"capabilities":["messages","native_rpc","fencing","durable_inbox"]}),
                 )
             }
             "mesh.heartbeat" => {
@@ -934,6 +934,8 @@ struct AppQuery {
     node_id: String,
     #[serde(default)]
     global: bool,
+    #[serde(default)]
+    viewer_node_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -1008,6 +1010,7 @@ impl Hub {
                 decorate_thread(&mut thread, &agent, local_node);
                 Some(thread)
             })
+            .filter(|thread| crate::native_thread::matches(thread, p))
             .collect::<Vec<_>>();
         if let Some(cwd) = p["cwd"].as_str() {
             entries.retain(|t| t["cwd"] == cwd);
@@ -1133,7 +1136,7 @@ async fn ws_app(
                 node,
                 owner,
                 controlled_nodes,
-                query.global,
+                query,
                 socket,
             )
             .await
@@ -1147,9 +1150,11 @@ async fn native_connection(
     node: String,
     owner: String,
     controlled_nodes: Vec<String>,
-    global: bool,
+    query: AppQuery,
     socket: WebSocket,
 ) {
+    let global = query.global;
+    let viewer_node = query.viewer_node_id.unwrap_or_else(|| node.clone());
     let actor = Actor {
         credential,
         generation: None,
@@ -1171,7 +1176,7 @@ async fn native_connection(
     let mut events = hub.events.subscribe();
     let event_tx = tx.clone();
     let event_node = node.clone();
-    let local_node = node.clone();
+    let local_node = viewer_node.clone();
     let event_hub = hub.clone();
     let approvals: Arc<tokio::sync::Mutex<ApprovalRoutes>> = Default::default();
     let event_approvals = approvals.clone();
@@ -1260,7 +1265,7 @@ async fn native_connection(
         let hub = hub.clone();
         let actor = actor.clone();
         let tx = tx.clone();
-        let default_node = node.clone();
+        let viewer_node = viewer_node.clone();
         let active_node = active_node.clone();
         let approvals = approvals.clone();
         tokio::spawn(async move {
@@ -1269,7 +1274,7 @@ async fn native_connection(
             let frontend_id = request.get("id").cloned().unwrap_or(Value::Null);
             let response: Result<Value> = async {
                 let method = request["method"].as_str().unwrap_or("").to_string();
-                if global && method == "thread/list" {return hub.global_threads(&request["params"],&default_node);}
+                if global && method == "thread/list" {return hub.global_threads(&request["params"],&viewer_node);}
                 let mut destination = active_node.lock().await.clone();
                 if method.is_empty() {
                     let id = request["id"].as_str().context("unknown native response ID")?;
@@ -1288,7 +1293,7 @@ async fn native_connection(
                 if let Some(thread) = result.get_mut("thread")
                     && let Some(id) = thread["id"].as_str()
                     && let Ok(agent) = hub.resolve_agent(id)
-                {decorate_thread(thread,&agent,&default_node);}
+                {decorate_thread(thread,&agent,&viewer_node);}
                 Ok(result)
             }.await;
             let response = match response {
