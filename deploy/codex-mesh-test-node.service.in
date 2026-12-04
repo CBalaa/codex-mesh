@@ -1,0 +1,22 @@
+# Managed by Codex Mesh project test deployment.
+[Unit]
+Description=Codex Mesh test Node (@NODE_NAME@)
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=6
+
+[Service]
+Type=simple
+UMask=0077
+WorkingDirectory=@WORKSPACE@
+Environment=@PATH_ENV@
+ExecStart=@BINARY@ node --config @CONFIG@
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+StandardOutput=append:@LOG@
+StandardError=append:@LOG@
+
+[Install]
+WantedBy=default.target

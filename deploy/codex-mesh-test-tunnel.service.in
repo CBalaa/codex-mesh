@@ -1,0 +1,18 @@
+# Managed by Codex Mesh project test deployment.
+[Unit]
+Description=Codex Mesh test encrypted tunnel (@TUNNEL_NAME@)
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=6
+
+[Service]
+Type=simple
+UMask=0077
+ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 @FORWARD@ @SSH_HOST@
+Restart=on-failure
+RestartSec=3
+StandardOutput=append:@LOG@
+StandardError=append:@LOG@
+
+[Install]
+WantedBy=default.target

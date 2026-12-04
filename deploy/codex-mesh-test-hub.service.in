@@ -1,0 +1,20 @@
+# Managed by Codex Mesh project test deployment.
+[Unit]
+Description=Codex Mesh test Hub (loopback only)
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=6
+
+[Service]
+Type=simple
+UMask=0077
+WorkingDirectory=@STATE_DIR@
+ExecStart=@BINARY@ hub --bind 127.0.0.1:9010 --database @DATABASE@ --credentials @CREDENTIALS@
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+StandardOutput=append:@LOG@
+StandardError=append:@LOG@
+
+[Install]
+WantedBy=default.target

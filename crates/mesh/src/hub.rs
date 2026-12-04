@@ -1,0 +1,1780 @@
+//! Authenticated, loopback-only Mesh infrastructure. Codex never runs in this module.
+use anyhow::{Context, Result, anyhow, bail};
+use axum::{
+    Json, Router,
+    extract::{
+        DefaultBodyLimit, Query, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use futures_util::{SinkExt, StreamExt};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::{RwLock, broadcast, mpsc, oneshot};
+use uuid::Uuid;
+
+const MAX_FRAME: usize = 512 * 1024;
+const MAX_CONTENT: usize = 64 * 1024;
+const NODE_TIMEOUT: i64 = 35;
+const RPC_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+#[derive(Clone, Deserialize)]
+struct Credential {
+    token_sha256: String,
+    role: String,
+    #[serde(default)]
+    node_id: Option<String>,
+    name: String,
+    /// Explicit operation grants. Omitted grants the MVP peer operations, never deletion/permission changes.
+    #[serde(default)]
+    operations: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct Credentials {
+    credentials: Vec<Credential>,
+}
+
+#[derive(Clone)]
+struct NodeConnection {
+    generation: i64,
+    tx: mpsc::Sender<Value>,
+}
+
+struct Pending {
+    node_id: String,
+    generation: i64,
+    tx: oneshot::Sender<Value>,
+}
+
+struct Hub {
+    db: Mutex<Connection>,
+    credentials: Vec<Credential>,
+    nodes: RwLock<HashMap<String, NodeConnection>>,
+    pending: Mutex<HashMap<String, Pending>>,
+    events: broadcast::Sender<Value>,
+    native_controllers: Mutex<HashMap<String, String>>,
+    http_slots: tokio::sync::Semaphore,
+    ws_slots: Arc<tokio::sync::Semaphore>,
+}
+
+#[derive(Clone)]
+struct Actor {
+    credential: Credential,
+    generation: Option<i64>,
+    controller: Option<String>,
+}
+
+impl Actor {
+    fn node_id(&self) -> Result<&str> {
+        if self.credential.role != "node" {
+            bail!("operation requires a node credential");
+        }
+        self.credential
+            .node_id
+            .as_deref()
+            .context("node identity missing")
+    }
+    fn client(&self) -> Result<()> {
+        if self.credential.role != "client" {
+            bail!("operation requires an operator client credential");
+        }
+        Ok(())
+    }
+    fn audit_id(&self) -> &str {
+        self.credential
+            .node_id
+            .as_deref()
+            .unwrap_or(&self.credential.name)
+    }
+    fn allows(&self, method: &str) -> bool {
+        self.credential
+            .operations
+            .as_ref()
+            .is_none_or(|ops| ops.iter().any(|op| op == method))
+    }
+}
+
+impl Hub {
+    fn open(db_path: PathBuf, credentials: Credentials) -> Result<Self> {
+        let db = Connection::open(db_path)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS nodes (
+              node_id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL DEFAULT '',
+              home_dir TEXT NOT NULL DEFAULT '', metadata TEXT NOT NULL DEFAULT '{}',
+              online INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0,
+              generation INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS agents (
+              session_id TEXT PRIMARY KEY, node_id TEXT NOT NULL REFERENCES nodes(node_id),
+              name TEXT NOT NULL, cwd TEXT NOT NULL, metadata TEXT NOT NULL,
+              membership TEXT NOT NULL DEFAULT 'joined', task_status TEXT NOT NULL DEFAULT 'unknown',
+              version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS agents_node ON agents(node_id);
+            CREATE TABLE IF NOT EXISTS messages (
+              seq INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL UNIQUE,
+              sender TEXT NOT NULL REFERENCES agents(session_id), recipient TEXT NOT NULL REFERENCES agents(session_id),
+              envelope TEXT NOT NULL, stage TEXT NOT NULL DEFAULT 'hub_received',
+              created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS inbox ON messages(recipient,seq);
+            CREATE TABLE IF NOT EXISTS create_requests (
+              actor TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+              state TEXT NOT NULL, response TEXT, created_at INTEGER NOT NULL,
+              PRIMARY KEY(actor,request_id));
+            CREATE TABLE IF NOT EXISTS audit (
+              seq INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL,
+              actor TEXT NOT NULL, operation TEXT NOT NULL, outcome TEXT NOT NULL);
+            UPDATE nodes SET online=0;")?;
+        if credentials.credentials.is_empty() || credentials.credentials.len() > 256 {
+            bail!("credentials must contain 1..256 entries");
+        }
+        let mut digests = std::collections::HashSet::new();
+        for c in &credentials.credentials {
+            if c.token_sha256.len() != 64 || !c.token_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                bail!("credential token_sha256 must be a SHA-256 hex digest");
+            }
+            if !matches!(c.role.as_str(), "node" | "client") {
+                bail!("unknown credential role");
+            }
+            if !digests.insert(c.token_sha256.to_lowercase()) {
+                bail!("duplicate credential digest");
+            }
+            if c.role == "node" {
+                let id = c
+                    .node_id
+                    .as_deref()
+                    .context("node credential needs node_id")?;
+                Uuid::parse_str(id).context("node_id must be a persistent UUID")?;
+                db.execute(
+                    "INSERT INTO nodes(node_id,name) VALUES(?1,?2) ON CONFLICT(node_id) DO NOTHING",
+                    params![id, c.name],
+                )?;
+            }
+        }
+        let (events, _) = broadcast::channel(256);
+        Ok(Self {
+            db: Mutex::new(db),
+            credentials: credentials.credentials,
+            nodes: RwLock::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
+            events,
+            native_controllers: Mutex::new(HashMap::new()),
+            http_slots: tokio::sync::Semaphore::new(64),
+            ws_slots: Arc::new(tokio::sync::Semaphore::new(128)),
+        })
+    }
+
+    fn authenticate(&self, headers: &HeaderMap) -> Option<Credential> {
+        let token = headers
+            .get("authorization")?
+            .to_str()
+            .ok()?
+            .strip_prefix("Bearer ")?;
+        if token.len() < 32 || token.len() > 256 {
+            return None;
+        }
+        let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
+        // Compare all candidates and all bytes. Never log bearer values.
+        self.credentials
+            .iter()
+            .find(|c| {
+                c.token_sha256.len() == digest.len()
+                    && c.token_sha256
+                        .bytes()
+                        .zip(digest.bytes())
+                        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                        == 0
+            })
+            .cloned()
+    }
+
+    fn audit(&self, actor: &Actor, method: &str, success: bool) {
+        if let Ok(db) = self.db.lock() {
+            let method: String = method.chars().take(128).collect();
+            let _ = db.execute(
+                "INSERT INTO audit(created_at,actor,operation,outcome) VALUES(?1,?2,?3,?4)",
+                params![
+                    now(),
+                    actor.audit_id(),
+                    method,
+                    if success { "ok" } else { "rejected" }
+                ],
+            );
+        }
+    }
+
+    async fn valid_generation(&self, actor: &Actor) -> Result<()> {
+        if actor.credential.role == "node" {
+            let nodes = self.nodes.read().await;
+            let current = nodes
+                .get(actor.node_id()?)
+                .context("node connection is offline")?;
+            if Some(current.generation) != actor.generation {
+                bail!("stale node connection generation");
+            }
+        }
+        Ok(())
+    }
+
+    fn owned_session(&self, actor: &Actor, session: &str) -> Result<()> {
+        let node = actor.node_id()?;
+        let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+        let owner: Option<(String, String)> = db
+            .query_row(
+                "SELECT node_id,membership FROM agents WHERE session_id=?1",
+                [session],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match owner {
+            Some((owner, membership)) if owner == node && membership == "joined" => Ok(()),
+            _ => bail!("session is not a joined member owned by authenticated node"),
+        }
+    }
+
+    fn caller(&self, actor: &Actor, p: &Value) -> Result<Option<String>> {
+        if actor.credential.role == "node" {
+            let id = required(p, "session_id")?;
+            self.owned_session(actor, id)?;
+            Ok(Some(id.to_owned()))
+        } else {
+            actor.client()?;
+            Ok(None)
+        }
+    }
+
+    fn nodes_value(&self) -> Result<Value> {
+        let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+        let mut stmt = db.prepare("SELECT node_id,name,hostname,home_dir,metadata,online,last_seen,generation FROM nodes ORDER BY name,node_id")?;
+        let rows = stmt.query_map([],|r| {
+            let metadata: String=r.get(4)?;
+            Ok(json!({"node_id":r.get::<_,String>(0)?,"node_name":r.get::<_,String>(1)?,"hostname":r.get::<_,String>(2)?,"home_dir":r.get::<_,String>(3)?,"capabilities":serde_json::from_str::<Value>(&metadata).unwrap_or(Value::Null),"connection_status":if r.get::<_,bool>(5)? {"online"} else {"offline"},"last_seen_at":r.get::<_,i64>(6)?,"generation":r.get::<_,i64>(7)?}))
+        })?;
+        Ok(Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?))
+    }
+
+    fn agents_value(&self) -> Result<Vec<Value>> {
+        let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+        let mut stmt = db.prepare("SELECT a.session_id,a.node_id,a.name,a.cwd,a.metadata,a.membership,a.task_status,a.version,a.created_at,a.updated_at,n.name,n.hostname,n.home_dir,n.online,n.last_seen FROM agents a JOIN nodes n ON n.node_id=a.node_id ORDER BY a.updated_at DESC,a.session_id")?;
+        let rows = stmt.query_map([], |r| {
+            let metadata: String = r.get(4)?;
+            let mut value = serde_json::from_str::<Value>(&metadata).unwrap_or(json!({}));
+            let obj = value.as_object_mut().expect("agent metadata is an object");
+            for (key, val) in [
+                ("session_id", json!(r.get::<_, String>(0)?)),
+                ("node_id", json!(r.get::<_, String>(1)?)),
+                ("name", json!(r.get::<_, String>(2)?)),
+                ("cwd", json!(r.get::<_, String>(3)?)),
+                ("membership_status", json!(r.get::<_, String>(5)?)),
+                ("task_status", json!(r.get::<_, String>(6)?)),
+                ("version", json!(r.get::<_, i64>(7)?)),
+                ("created_at", json!(r.get::<_, i64>(8)?)),
+                ("updated_at", json!(r.get::<_, i64>(9)?)),
+                ("node_name", json!(r.get::<_, String>(10)?)),
+                ("hostname", json!(r.get::<_, String>(11)?)),
+                ("home_dir", json!(r.get::<_, String>(12)?)),
+                (
+                    "connection_status",
+                    json!(if r.get::<_, bool>(13)? {
+                        "online"
+                    } else {
+                        "offline"
+                    }),
+                ),
+                ("last_seen_at", json!(r.get::<_, i64>(14)?)),
+            ] {
+                obj.insert(key.into(), val);
+            }
+            Ok(value)
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn resolve_agent(&self, query: &str) -> Result<Value> {
+        let agents = self.agents_value()?;
+        if let Some(found) = agents.iter().find(|a| a["session_id"] == query) {
+            return Ok(found.clone());
+        }
+        let matches: Vec<_> = agents
+            .into_iter()
+            .filter(|a| {
+                a["membership_status"] == "joined"
+                    && (a["name"] == query
+                        || a["session_id"]
+                            .as_str()
+                            .is_some_and(|id| query.len() >= 8 && id.starts_with(query)))
+            })
+            .collect();
+        if matches.len() != 1 {
+            bail!(
+                "agent name/prefix must resolve uniquely ({} matches)",
+                matches.len()
+            );
+        }
+        Ok(matches[0].clone())
+    }
+
+    fn resolve_node(&self, query: &str) -> Result<String> {
+        let nodes = self.nodes_value()?;
+        let all = nodes.as_array().context("nodes")?;
+        if let Some(n) = all.iter().find(|n| n["node_id"] == query) {
+            return Ok(required(n, "node_id")?.to_owned());
+        }
+        let found: Vec<_> = all.iter().filter(|n| n["node_name"] == query).collect();
+        if found.len() != 1 {
+            bail!("node name must resolve uniquely");
+        }
+        Ok(required(found[0], "node_id")?.to_owned())
+    }
+
+    async fn node_call(&self, node_id: &str, method: &str, params: Value) -> Result<Value> {
+        let connection = self
+            .nodes
+            .read()
+            .await
+            .get(node_id)
+            .cloned()
+            .context("destination node is offline")?;
+        let id = format!("hub:{}", Uuid::new_v4());
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut pending = self.pending.lock().map_err(|_| anyhow!("pending lock"))?;
+            if pending.len() >= 256 {
+                bail!("maximum concurrent routed requests reached");
+            }
+            pending.insert(
+                id.clone(),
+                Pending {
+                    node_id: node_id.to_owned(),
+                    generation: connection.generation,
+                    tx,
+                },
+            );
+        }
+        if connection
+            .tx
+            .send(json!({"id":id,"method":method,"params":params}))
+            .await
+            .is_err()
+        {
+            self.pending
+                .lock()
+                .map_err(|_| anyhow!("pending lock"))?
+                .remove(&id);
+            bail!("destination node disconnected");
+        }
+        let response = tokio::time::timeout(RPC_TIMEOUT, rx).await;
+        self.pending
+            .lock()
+            .map_err(|_| anyhow!("pending lock"))?
+            .remove(&id);
+        let response = response
+            .context("routed request timed out; outcome may require reconciliation")?
+            .context("destination disconnected")?;
+        if let Some(error) = response.get("error") {
+            bail!("destination rejected request: {}", error);
+        }
+        Ok(response.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    fn upsert_agent(&self, actor: &Actor, p: &Value) -> Result<Value> {
+        let node = actor.node_id()?;
+        let agent = p.get("agent").context("agent required")?;
+        let id = required(agent, "session_id")?;
+        Uuid::parse_str(id).context("session_id must be native Codex UUID")?;
+        let name = agent
+            .get("name")
+            .and_then(Value::as_str)
+            .context("native name must be a string (unnamed threads may use an empty name)")?;
+        let cwd = required(agent, "cwd")?;
+        if name.len() > 256 || cwd.len() > 4096 || !cwd.starts_with('/') {
+            bail!("invalid native agent metadata");
+        }
+        if !agent.is_object() {
+            bail!("agent must be an object");
+        }
+        let mut db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+        let tx = db.transaction()?;
+        let owner: Option<String> = tx
+            .query_row(
+                "SELECT node_id FROM agents WHERE session_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if owner.as_deref().is_some_and(|owner| owner != node) {
+            bail!("duplicate Session ID is already owned by a different node");
+        }
+        if owner.is_none() {
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM agents WHERE node_id=?1",
+                [node],
+                |r| r.get(0),
+            )?;
+            if count >= 1000 {
+                bail!("per-node registered session capacity reached");
+            }
+        }
+        let status = agent["task_status"].as_str().unwrap_or("unknown");
+        let membership = agent["membership_status"].as_str().unwrap_or("joined");
+        if !matches!(membership, "joined" | "left" | "archived" | "inactive") {
+            bail!("invalid membership status");
+        }
+        tx.execute("INSERT INTO agents(session_id,node_id,name,cwd,metadata,membership,task_status,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            ON CONFLICT(session_id) DO UPDATE SET name=excluded.name,cwd=excluded.cwd,metadata=excluded.metadata,membership=excluded.membership,task_status=excluded.task_status,version=agents.version+1,updated_at=excluded.updated_at",params![id,node,name,cwd,agent.to_string(),membership,status,agent["created_at"].as_i64().unwrap_or_else(now),now()])?;
+        tx.commit()?;
+        drop(db);
+        let agent = self.resolve_agent(id)?;
+        let _ = self
+            .events
+            .send(json!({"method":"mesh.agent_updated","params":{"agent":agent}}));
+        Ok(agent)
+    }
+
+    fn send_message(&self, actor: &Actor, p: &Value) -> Result<Value> {
+        let sender = required(p, "session_id")?;
+        self.owned_session(actor, sender)?;
+        if p.get("sender_session_id").is_some_and(|v| v != sender) {
+            bail!("sender_session_id cannot override authenticated caller");
+        }
+        let recipient = self.resolve_agent(required(p, "recipient_session_id")?)?;
+        if recipient["membership_status"] != "joined" {
+            bail!("recipient has left the cluster");
+        }
+        let recipient = required(&recipient, "session_id")?;
+        let content = p.get("content").context("content required")?;
+        if content.to_string().len() > MAX_CONTENT {
+            bail!("message content exceeds 64 KiB");
+        }
+        let message_type = p["message_type"].as_str().unwrap_or("message");
+        if !matches!(
+            message_type,
+            "message" | "request" | "reply" | "result" | "progress" | "error"
+        ) {
+            bail!("invalid message_type");
+        }
+        let mode = p["delivery_mode"].as_str().unwrap_or("enqueue");
+        if !matches!(mode, "notify" | "enqueue" | "steer") {
+            bail!("invalid delivery_mode");
+        }
+        let ttl = p["ttl_seconds"].as_u64().unwrap_or(3600);
+        if ttl == 0 || ttl > 86400 {
+            bail!("ttl_seconds must be 1..86400");
+        }
+        let id = p["message_id"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        if id.len() > 128 || id.is_empty() {
+            bail!("invalid message_id");
+        }
+        let depth = p["delegation_depth"].as_u64().unwrap_or(0);
+        if depth > 4 {
+            bail!("maximum delegation depth exceeded");
+        }
+        let mut db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+        let tx = db.transaction()?;
+        let existing: Option<(String, String, String)> = tx
+            .query_row(
+                "SELECT sender,recipient,envelope FROM messages WHERE message_id=?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some((old_sender, old_recipient, envelope)) = existing {
+            let envelope: Value = serde_json::from_str(&envelope)?;
+            if old_sender != sender
+                || old_recipient != recipient
+                || envelope["content"] != *content
+                || envelope["message_type"] != message_type
+                || envelope["delivery_mode"] != mode
+            {
+                bail!("message_id reused with different request");
+            }
+            return Ok(json!({"message":envelope,"duplicate":true}));
+        }
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM messages WHERE sender=?1 AND created_at>?2",
+            params![sender, now() - 60],
+            |r| r.get(0),
+        )?;
+        if count >= 60 {
+            bail!("per-session message rate limit exceeded");
+        }
+        let queued:i64=tx.query_row("SELECT COUNT(*) FROM messages WHERE recipient=?1 AND stage!='processed' AND expires_at>?2",params![recipient,now()],|r|r.get(0))?;
+        if queued >= 1000 {
+            bail!("recipient inbox capacity reached");
+        }
+        let envelope = json!({"message_id":id,"correlation_id":p.get("correlation_id").cloned().unwrap_or(json!(id)),"sender_session_id":sender,"recipient_session_id":recipient,"message_type":message_type,"reply_to":p.get("reply_to").cloned().unwrap_or(Value::Null),"content":content,"delivery_mode":mode,"delegation_depth":depth,"created_at":now(),"expires_at":now()+ttl as i64});
+        tx.execute("INSERT INTO messages(message_id,sender,recipient,envelope,created_at,expires_at) VALUES(?1,?2,?3,?4,?5,?6)",params![id,sender,recipient,envelope.to_string(),now(),now()+ttl as i64])?;
+        tx.commit()?;
+        Ok(json!({"message":envelope,"stage":"hub_received","duplicate":false}))
+    }
+
+    fn inbox(&self, actor: &Actor, p: &Value) -> Result<Value> {
+        let session = required(p, "session_id")?;
+        self.owned_session(actor, session)?;
+        let include_processed = p["include_processed"].as_bool().unwrap_or(false);
+        let after = p["after_sequence"].as_i64().unwrap_or(0);
+        let limit = p["limit"].as_u64().unwrap_or(100).clamp(1, 100);
+        let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+        let mut stmt=db.prepare("SELECT seq,envelope,stage FROM messages WHERE recipient=?1 AND seq>?2 AND expires_at>?3 AND (?4 OR stage!='processed') ORDER BY seq LIMIT ?5")?;
+        let rows=stmt.query_map(params![session,after,now(),include_processed,limit as i64],|r|{
+            let envelope:String=r.get(1)?;
+            Ok(json!({"sequence":r.get::<_,i64>(0)?,"message":serde_json::from_str::<Value>(&envelope).unwrap_or(Value::Null),"stage":r.get::<_,String>(2)?}))
+        })?;
+        Ok(Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?))
+    }
+
+    fn ack(&self, actor: &Actor, p: &Value) -> Result<Value> {
+        let session = required(p, "session_id")?;
+        self.owned_session(actor, session)?;
+        let id = required(p, "message_id")?;
+        let stage = required(p, "stage")?;
+        if !matches!(stage, "node_received" | "processed") {
+            bail!("invalid delivery stage");
+        }
+        let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+        let changed=db.execute("UPDATE messages SET stage=CASE WHEN stage='processed' THEN 'processed' ELSE ?1 END WHERE message_id=?2 AND recipient=?3",params![stage,id,session])?;
+        if changed == 0 {
+            bail!("message not in authenticated recipient inbox");
+        }
+        Ok(json!({"message_id":id,"stage":stage}))
+    }
+
+    async fn dispatch(&self, actor: &Actor, method: &str, p: Value) -> Result<Value> {
+        self.valid_generation(actor).await?;
+        if !actor.allows(method) {
+            bail!("operation not granted by credential ACL");
+        }
+        match method {
+            "mesh.hello" => {
+                let node = actor.node_id()?;
+                if p["protocol_version"].as_u64() != Some(1) {
+                    bail!("unsupported Mesh protocol version");
+                }
+                let hostname = p["hostname"].as_str().unwrap_or("");
+                let home = p["home_dir"].as_str().unwrap_or("");
+                if hostname.len() > 256 || home.len() > 4096 {
+                    bail!("node metadata too large");
+                }
+                let capabilities = p.get("capabilities").cloned().unwrap_or(json!({}));
+                let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+                db.execute("UPDATE nodes SET hostname=?1,home_dir=?2,metadata=?3,online=1,last_seen=?4 WHERE node_id=?5",params![hostname,home,capabilities.to_string(),now(),node])?;
+                Ok(
+                    json!({"protocol_version":1,"node_id":node,"generation":actor.generation,"heartbeat_interval_seconds":10,"capabilities":["messages","native_rpc","fencing","durable_inbox"]}),
+                )
+            }
+            "mesh.heartbeat" => {
+                let node = actor.node_id()?;
+                self.db
+                    .lock()
+                    .map_err(|_| anyhow!("database lock"))?
+                    .execute(
+                        "UPDATE nodes SET last_seen=?1,online=1 WHERE node_id=?2",
+                        params![now(), node],
+                    )?;
+                Ok(json!({"time":now()}))
+            }
+            "mesh.upsert_agent" => self.upsert_agent(actor, &p),
+            "mesh.leave" => {
+                let id = required(&p, "session_id")?;
+                self.owned_session(actor, id)?;
+                self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE agents SET membership='left',version=version+1,updated_at=?1 WHERE session_id=?2",params![now(),id])?;
+                Ok(json!({"session_id":id,"membership_status":"left"}))
+            }
+            "mesh.list_nodes" => self.nodes_value(),
+            "mesh.list_agents" => {
+                let all = self.agents_value()?;
+                let query = p["search"].as_str().unwrap_or("").to_lowercase();
+                let include_left = p["include_left"].as_bool().unwrap_or(false);
+                let filtered: Vec<_> = all
+                    .into_iter()
+                    .filter(|a| {
+                        (include_left || a["membership_status"] == "joined")
+                            && (query.is_empty()
+                                || a["name"]
+                                    .as_str()
+                                    .unwrap_or("")
+                                    .to_lowercase()
+                                    .contains(&query)
+                                || a["session_id"].as_str().unwrap_or("").contains(&query))
+                    })
+                    .collect();
+                let offset = p["offset"].as_u64().unwrap_or(0) as usize;
+                let limit = p["limit"].as_u64().unwrap_or(100).clamp(1, 500) as usize;
+                let total = filtered.len();
+                Ok(
+                    json!({"agents":filtered.into_iter().skip(offset).take(limit).collect::<Vec<_>>(),"total":total,"offset":offset}),
+                )
+            }
+            "mesh.get_agent" => self.resolve_agent(
+                p["target_session_id"]
+                    .as_str()
+                    .or_else(|| p["session_id"].as_str())
+                    .context("target_session_id required")?,
+            ),
+            "mesh.whoami" => {
+                let id = required(&p, "session_id")?;
+                self.owned_session(actor, id)?;
+                self.resolve_agent(id)
+            }
+            "mesh.get_status" => Ok(
+                json!({"protocol_version":1,"nodes":self.nodes_value()?,"agent_count":self.agents_value()?.len()}),
+            ),
+            "mesh.send_message" => {
+                let result = self.send_message(actor, &p)?;
+                // Durable insertion precedes delivery. Retry worker reconciles any failed send.
+                Ok(result)
+            }
+            "mesh.get_messages" | "mesh.wait" => self.inbox(actor, &p),
+            "mesh.ack_message" => self.ack(actor, &p),
+            "mesh.create_agent" => {
+                let caller = self.caller(actor, &p)?;
+                let mut ancestor = caller.clone();
+                let mut seen = std::collections::HashSet::new();
+                while let Some(id) = ancestor {
+                    if !seen.insert(id.clone()) || seen.len() > 4 {
+                        bail!("maximum Agent creation delegation depth exceeded");
+                    }
+                    ancestor = self
+                        .resolve_agent(&id)?
+                        .get("created_by")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                }
+                let node = self.resolve_node(required(&p, "node_id")?)?;
+                let request_id = required(&p, "request_id")?;
+                if request_id.len() > 128 || request_id.is_empty() {
+                    bail!("invalid request_id");
+                }
+                let fingerprint = format!("{:x}", Sha256::digest(p.to_string()));
+                let mut duplicate_pending = false;
+                {
+                    let mut db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+                    let tx = db.transaction()?;
+                    let existing:Option<(String,String,Option<String>)>=tx.query_row("SELECT fingerprint,state,response FROM create_requests WHERE actor=?1 AND request_id=?2",params![actor.audit_id(),request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+                    if let Some((old, state, response)) = existing {
+                        if old != fingerprint {
+                            bail!("idempotency request_id reused with different parameters");
+                        }
+                        if state == "complete" {
+                            return Ok(serde_json::from_str(
+                                &response.context("missing response")?,
+                            )?);
+                        }
+                        // Route the SAME idempotency key again; destination must reconcile its durable create journal.
+                        duplicate_pending = true;
+                    } else {
+                        let count: i64 = tx.query_row(
+                            "SELECT COUNT(*) FROM create_requests WHERE actor=?1 AND created_at>?2",
+                            params![actor.audit_id(), now() - 3600],
+                            |r| r.get(0),
+                        )?;
+                        if count >= 20 {
+                            bail!("per-actor hourly create limit reached");
+                        }
+                        tx.execute("INSERT INTO create_requests(actor,request_id,fingerprint,state,created_at) VALUES(?1,?2,?3,'pending',?4)",params![actor.audit_id(),request_id,fingerprint,now()])?;
+                    }
+                    tx.commit()?;
+                }
+                let mut forwarded = p.clone();
+                forwarded["created_by"] = json!(caller);
+                forwarded["request_id"] = json!(format!("{}:{}", actor.audit_id(), request_id));
+                forwarded["reconcile"] = json!(duplicate_pending);
+                let response = self.node_call(&node, "node.create", forwarded).await?;
+                self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE create_requests SET state='complete',response=?1 WHERE actor=?2 AND request_id=?3",params![response.to_string(),actor.audit_id(),request_id])?;
+                Ok(response)
+            }
+            "mesh.join_agent" => {
+                actor.client()?;
+                let node = self.resolve_node(required(&p, "node_id")?)?;
+                self.node_call(&node, "node.join", p).await
+            }
+            "mesh.rename_agent" => {
+                self.caller(actor, &p)?;
+                let agent = self.resolve_agent(required(&p, "target_session_id")?)?;
+                if let Some(expected) = p["expected_version"].as_i64()
+                    && agent["version"].as_i64() != Some(expected)
+                {
+                    bail!("agent version conflict");
+                }
+                let mut forwarded = p;
+                forwarded["target_session_id"] = agent["session_id"].clone();
+                forwarded["expected_name"] = agent["name"].clone();
+                self.node_call(required(&agent, "node_id")?, "node.rename", forwarded)
+                    .await
+            }
+            "mesh.native" => {
+                actor.client()?;
+                let node = if let Some(id) = p["target_session_id"].as_str() {
+                    required(&self.resolve_agent(id)?, "node_id")?.to_owned()
+                } else {
+                    self.resolve_node(required(&p, "node_id")?)?
+                };
+                let request = p.get("request").context("native request required")?;
+                {
+                    let mut controllers = self
+                        .native_controllers
+                        .lock()
+                        .map_err(|_| anyhow!("controller lock"))?;
+                    if let Some(owner) = controllers.get(&node) {
+                        if actor.controller.as_ref() != Some(owner) {
+                            bail!("native destination already has an attached controller");
+                        }
+                    } else if let Some(owner) = &actor.controller {
+                        controllers.insert(node.clone(), owner.clone());
+                    }
+                }
+                if request.get("method").is_none()
+                    && request.get("id").is_some()
+                    && (request.get("result").is_some() || request.get("error").is_some())
+                {
+                    return self
+                        .node_call(&node, "node.native", json!({"request":request}))
+                        .await;
+                }
+                let method = required(request, "method")?;
+                // No arbitrary command runner, deletion, configuration/credential writes or permission mutations via Hub.
+                if !(method.starts_with("thread/")
+                    || method.starts_with("turn/")
+                    || method.starts_with("model/")
+                    || matches!(
+                        method,
+                        "initialize"
+                            | "initialized"
+                            | "config/read"
+                            | "configRequirements/read"
+                            | "account/read"
+                            | "account/rateLimits/read"
+                            | "collaborationMode/list"
+                            | "experimentalFeature/list"
+                            | "mcpServerStatus/list"
+                            | "config/mcpServer/reload"
+                            | "skills/list"
+                            | "app/list"
+                            | "app/read"
+                            | "app/installed"
+                            | "plugin/list"
+                            | "plugin/installed"
+                            | "plugin/read"
+                            | "plugin/skill/read"
+                            | "gitDiffToRemote"
+                    )
+                    || method.starts_with("fs/"))
+                    || method.contains("delete")
+                {
+                    bail!("native method not allowed by router: {method}");
+                }
+                self.node_call(&node, "node.native", json!({"request":request}))
+                    .await
+            }
+            "mesh.node_event" => {
+                let node = actor.node_id()?;
+                let event = p.get("event").context("native event required")?;
+                if let Some(thread) = event.pointer("/params/threadId").and_then(Value::as_str) {
+                    // Project-owned threads created through the native controller can be
+                    // unjoined. The Node enforces its local provenance; a registered ID
+                    // still cannot emit events through a different Node's connection.
+                    let owner: Option<String> = self
+                        .db
+                        .lock()
+                        .map_err(|_| anyhow!("database lock"))?
+                        .query_row(
+                            "SELECT node_id FROM agents WHERE session_id=?1",
+                            [thread],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if owner.as_deref().is_some_and(|owner| owner != node) {
+                        bail!("native event thread is owned by another Node");
+                    }
+                }
+                let _ = self.events.send(
+                    json!({"method":"mesh.node_event","params":{"node_id":node,"event":event}}),
+                );
+                Ok(Value::Null)
+            }
+            _ => bail!("unknown Mesh method"),
+        }
+    }
+
+    async fn answer(&self, actor: &Actor, request: Value) -> Value {
+        let id = request.get("id").cloned().unwrap_or(Value::Null);
+        let method = request["method"].as_str().unwrap_or("");
+        let result = self
+            .dispatch(
+                actor,
+                method,
+                request.get("params").cloned().unwrap_or(json!({})),
+            )
+            .await;
+        self.audit(actor, method, result.is_ok());
+        match result {
+            Ok(result) => json!({"id":id,"result":result}),
+            Err(error) => json!({"id":id,"error":{"code":-32000,"message":error.to_string()}}),
+        }
+    }
+
+    async fn disconnect(&self, node: &str, generation: i64) {
+        let mut nodes = self.nodes.write().await;
+        if nodes.get(node).is_some_and(|n| n.generation == generation) {
+            nodes.remove(node);
+            if let Ok(db) = self.db.lock() {
+                let _ = db.execute(
+                    "UPDATE nodes SET online=0 WHERE node_id=?1 AND generation=?2",
+                    params![node, generation],
+                );
+            }
+            let _ = self
+                .events
+                .send(json!({"method":"mesh.node_offline","params":{"node_id":node}}));
+        }
+        self.pending
+            .lock()
+            .expect("pending lock")
+            .retain(|_, p| p.node_id != node || p.generation != generation);
+    }
+
+    async fn maintenance(self: Arc<Self>) {
+        let mut timer = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            timer.tick().await;
+            let (stale, deliveries) = {
+                let db = match self.db.lock() {
+                    Ok(db) => db,
+                    Err(_) => return,
+                };
+                let stale = (|| -> rusqlite::Result<Vec<(String, i64)>> {
+                    let mut s = db.prepare(
+                        "SELECT node_id,generation FROM nodes WHERE online=1 AND last_seen<?1",
+                    )?;
+                    s.query_map([now() - NODE_TIMEOUT], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .collect()
+                })();
+                let deliveries = (|| -> rusqlite::Result<Vec<(String, String, Value)>> {
+                    let mut s=db.prepare("SELECT a.node_id,m.message_id,m.envelope,m.seq FROM messages m JOIN agents a ON a.session_id=m.recipient JOIN nodes n ON n.node_id=a.node_id WHERE m.stage='hub_received' AND m.expires_at>?1 AND n.online=1 AND a.membership='joined' ORDER BY m.seq LIMIT 100")?;
+                    s.query_map([now()], |r| {
+                        let envelope: String = r.get(2)?;
+                        let mut message =
+                            serde_json::from_str::<Value>(&envelope).unwrap_or(Value::Null);
+                        message["sequence"] = json!(r.get::<_, i64>(3)?);
+                        Ok((r.get(0)?, r.get(1)?, message))
+                    })?
+                    .collect()
+                })();
+                (stale.unwrap_or_default(), deliveries.unwrap_or_default())
+            };
+            for (node, generation) in stale {
+                self.disconnect(&node, generation).await;
+            }
+            for (node, _id, message) in deliveries {
+                // Fire-and-forget notifications are retried until recipient explicitly ACKs durable receipt.
+                if let Some(connection) = self.nodes.read().await.get(&node).cloned() {
+                    let _ = connection
+                        .tx
+                        .try_send(json!({"method":"node.deliver","params":{"message":message}}));
+                }
+            }
+        }
+    }
+}
+
+fn required<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
+    p.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .with_context(|| format!("{key} must be a nonempty string"))
+}
+
+async fn rpc(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Json(request): Json<Value>,
+) -> Response {
+    let Some(credential) = hub.authenticate(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if credential.role != "client" {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(_permit) = hub.http_slots.try_acquire() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let actor = Actor {
+        credential,
+        generation: None,
+        controller: None,
+    };
+    Json(hub.answer(&actor, request).await).into_response()
+}
+
+#[derive(Deserialize)]
+struct AppQuery {
+    node_id: String,
+    #[serde(default)]
+    global: bool,
+}
+
+#[derive(Default)]
+struct ApprovalRoutes {
+    frontend: HashMap<String, (String, Value, bool)>,
+    backend: HashMap<(String, String), String>,
+}
+
+impl ApprovalRoutes {
+    fn register(&mut self, node: &str, id: &Value) -> Option<String> {
+        let key = (node.to_owned(), id.to_string());
+        if let Some(existing) = self.backend.get(&key) {
+            return self
+                .frontend
+                .get(existing)
+                .filter(|r| !r.2)
+                .map(|_| existing.clone());
+        }
+        if self.frontend.len() >= 128 {
+            return None;
+        }
+        let mapped = format!("mesh-approval:{}", Uuid::new_v4());
+        self.frontend
+            .insert(mapped.clone(), (node.to_owned(), id.clone(), false));
+        self.backend.insert(key, mapped.clone());
+        Some(mapped)
+    }
+    fn respond(&mut self, id: &str) -> Result<(String, Value)> {
+        let route = self
+            .frontend
+            .get_mut(id)
+            .context("unknown native approval")?;
+        if route.2 {
+            bail!("native approval already answered");
+        }
+        route.2 = true;
+        Ok((route.0.clone(), route.1.clone()))
+    }
+    fn resolve(&mut self, node: &str, id: &Value) -> Option<String> {
+        let frontend = self.backend.remove(&(node.to_owned(), id.to_string()))?;
+        self.frontend.remove(&frontend);
+        Some(frontend)
+    }
+}
+
+fn decorate_thread(thread: &mut Value, agent: &Value, local_node: &str) {
+    if !thread.is_object() {
+        return;
+    }
+    if !thread["extra"].is_object() {
+        thread["extra"] = json!({});
+    }
+    thread["extra"]["mesh"] = json!({
+        "nodeId":agent["node_id"],"nodeName":agent["node_name"],"homeDir":agent["home_dir"],
+        "connectionStatus":agent["connection_status"],"isLocal":agent["node_id"]==local_node
+    });
+    for (native, metadata) in [("model", "model"), ("reasoningEffort", "reasoning_effort")] {
+        if thread[native].is_null() && !agent[metadata].is_null() {
+            thread[native] = agent[metadata].clone();
+        }
+    }
+}
+
+impl Hub {
+    fn global_threads(&self, p: &Value, local_node: &str) -> Result<Value> {
+        let mut entries = self
+            .agents_value()?
+            .into_iter()
+            .filter(|a| a["membership_status"] == "joined")
+            .filter_map(|agent| {
+                let mut thread = agent.get("native_thread")?.clone();
+                decorate_thread(&mut thread, &agent, local_node);
+                Some(thread)
+            })
+            .collect::<Vec<_>>();
+        if let Some(cwd) = p["cwd"].as_str() {
+            entries.retain(|t| t["cwd"] == cwd);
+        }
+        if let Some(query) = p["searchTerm"].as_str().filter(|q| !q.is_empty()) {
+            let query = query.to_lowercase();
+            entries.retain(|t| {
+                t["name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&query)
+                    || t["id"].as_str().unwrap_or("").contains(&query)
+            });
+        }
+        let sort_key = if p["sortKey"] == "created_at" {
+            "createdAt"
+        } else {
+            "updatedAt"
+        };
+        entries.sort_by(|a, b| {
+            b[sort_key]
+                .as_i64()
+                .cmp(&a[sort_key].as_i64())
+                .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+        });
+        if p["sortDirection"] == "asc" {
+            entries.reverse();
+        }
+        let offset = match p["cursor"].as_str() {
+            None => 0,
+            Some(value) => value
+                .strip_prefix("mesh-v1:")
+                .context("cursor belongs to a different backend")?
+                .parse::<usize>()
+                .context("invalid Mesh pagination cursor")?,
+        };
+        let limit = p["limit"].as_u64().unwrap_or(100).clamp(1, 500) as usize;
+        let total = entries.len();
+        Ok(
+            json!({"data":entries.into_iter().skip(offset).take(limit).collect::<Vec<_>>(),
+            "nextCursor":if offset.saturating_add(limit)<total{Some(format!("mesh-v1:{}",offset+limit))}else{None},
+            "backwardsCursor":null,"readStates":null}),
+        )
+    }
+}
+
+async fn ws_app(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Query(query): Query<AppQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let Some(credential) = hub.authenticate(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if credential.role != "client"
+        || credential
+            .operations
+            .as_ref()
+            .is_some_and(|ops| !ops.iter().any(|op| op == "mesh.native"))
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let node = match hub.resolve_node(&query.node_id) {
+        Ok(node) => node,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    let Ok(permit) = hub.ws_slots.clone().try_acquire_owned() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let owner = Uuid::new_v4().to_string();
+    let controlled_nodes = if query.global {
+        match hub.nodes_value() {
+            Ok(nodes) => nodes
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n["node_id"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>(),
+            Err(error) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+            }
+        }
+    } else {
+        vec![node.clone()]
+    };
+    {
+        let mut controllers = hub.native_controllers.lock().expect("controllers lock");
+        if controlled_nodes
+            .iter()
+            .any(|id| controllers.contains_key(id))
+        {
+            return (
+                StatusCode::CONFLICT,
+                "a native controller is already attached to this node",
+            )
+                .into_response();
+        }
+        for id in &controlled_nodes {
+            controllers.insert(id.clone(), owner.clone());
+        }
+    }
+    let fail_hub = hub.clone();
+    let fail_nodes = controlled_nodes.clone();
+    let fail_owner = owner.clone();
+    ws.max_message_size(MAX_FRAME)
+        .max_frame_size(MAX_FRAME)
+        .on_failed_upgrade(move |_error| {
+            if let Ok(mut controllers) = fail_hub.native_controllers.lock() {
+                for id in &fail_nodes {
+                    if controllers.get(id) == Some(&fail_owner) {
+                        controllers.remove(id);
+                    }
+                }
+            }
+        })
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            native_connection(
+                hub,
+                credential,
+                node,
+                owner,
+                controlled_nodes,
+                query.global,
+                socket,
+            )
+            .await
+        })
+        .into_response()
+}
+
+async fn native_connection(
+    hub: Arc<Hub>,
+    credential: Credential,
+    node: String,
+    owner: String,
+    controlled_nodes: Vec<String>,
+    global: bool,
+    socket: WebSocket,
+) {
+    let actor = Actor {
+        credential,
+        generation: None,
+        controller: Some(owner.clone()),
+    };
+    let (tx, mut rx) = mpsc::channel::<Value>(128);
+    let (mut writer, mut reader) = socket.split();
+    let writer_task = tokio::spawn(async move {
+        while let Some(value) = rx.recv().await {
+            if writer
+                .send(Message::Text(value.to_string().into()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let mut events = hub.events.subscribe();
+    let event_tx = tx.clone();
+    let event_node = node.clone();
+    let local_node = node.clone();
+    let event_hub = hub.clone();
+    let approvals: Arc<tokio::sync::Mutex<ApprovalRoutes>> = Default::default();
+    let event_approvals = approvals.clone();
+    let active_node = Arc::new(tokio::sync::Mutex::new(node.clone()));
+    let event_task = tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event)
+                    if event["method"] == "mesh.node_event"
+                        && (global || event["params"]["node_id"] == event_node) =>
+                {
+                    if let Some(native) = event.pointer("/params/event") {
+                        let mut native = native.clone();
+                        if native["method"] == "serverRequest/resolved" {
+                            let original = &native["params"]["requestId"];
+                            let node = event["params"]["node_id"].as_str().unwrap_or("");
+                            let mapped = event_approvals.lock().await.resolve(node, original);
+                            if let Some(mapped) = mapped {
+                                native["params"]["requestId"] = json!(mapped);
+                            }
+                        }
+                        if native.get("id").is_some() && native.get("method").is_some() {
+                            let Some(mapped) = event_approvals.lock().await.register(
+                                event["params"]["node_id"].as_str().unwrap_or(""),
+                                &native["id"],
+                            ) else {
+                                continue;
+                            };
+                            native["id"] = json!(mapped);
+                        }
+                        if let Some(thread) = native.pointer_mut("/params/thread")
+                            && let Some(id) = thread["id"].as_str()
+                            && let Ok(agent) = event_hub.resolve_agent(id)
+                        {
+                            decorate_thread(thread, &agent, &local_node);
+                        }
+                        if event_tx.send(native).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let _ = event_tx
+                        .send(json!({"method":"mesh/resyncRequired","params":{}}))
+                        .await;
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let slots = Arc::new(tokio::sync::Semaphore::new(32));
+    let mut window = tokio::time::Instant::now();
+    let mut count = 0;
+    while let Some(Ok(message)) = reader.next().await {
+        let text = match message {
+            Message::Text(text) => text,
+            Message::Close(_) => break,
+            Message::Ping(_) | Message::Pong(_) => continue,
+            _ => break,
+        };
+        if text.len() > MAX_FRAME {
+            break;
+        }
+        if window.elapsed() >= Duration::from_secs(1) {
+            window = tokio::time::Instant::now();
+            count = 0;
+        }
+        count += 1;
+        if count > 200 {
+            break;
+        }
+        let request: Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(_) => {
+                let _ = tx
+                    .send(json!({"id":null,"error":{"code":-32700,"message":"invalid JSON"}}))
+                    .await;
+                continue;
+            }
+        };
+        let Ok(permit) = slots.clone().try_acquire_owned() else {
+            let _=tx.send(json!({"id":request.get("id"),"error":{"code":-32029,"message":"native concurrency limit reached"}})).await;
+            continue;
+        };
+        let hub = hub.clone();
+        let actor = actor.clone();
+        let tx = tx.clone();
+        let default_node = node.clone();
+        let active_node = active_node.clone();
+        let approvals = approvals.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            let mut request = request;
+            let frontend_id = request.get("id").cloned().unwrap_or(Value::Null);
+            let response: Result<Value> = async {
+                let method = request["method"].as_str().unwrap_or("").to_string();
+                if global && method == "thread/list" {return hub.global_threads(&request["params"],&default_node);}
+                let mut destination = active_node.lock().await.clone();
+                if method.is_empty() {
+                    let id = request["id"].as_str().context("unknown native response ID")?;
+                    let (target,native_id) = approvals.lock().await.respond(id)?;
+                    destination = target;
+                    request["id"] = native_id;
+                } else if global {
+                    if let Some(id) = request.pointer("/params/threadId").and_then(Value::as_str)
+                        && let Ok(agent) = hub.resolve_agent(id)
+                    {destination = required(&agent,"node_id")?.to_owned();}
+                    if matches!(method.as_str(),"thread/resume"|"thread/fork"|"turn/start") {*active_node.lock().await=destination.clone();}
+                }
+                let response = hub.answer(&actor,json!({"id":frontend_id,"method":"mesh.native","params":{"node_id":destination,"request":request}})).await;
+                if let Some(error) = response.get("error") {bail!("{}",error["message"].as_str().unwrap_or("native request rejected"));}
+                let mut result = response.get("result").cloned().unwrap_or(Value::Null);
+                if let Some(thread) = result.get_mut("thread")
+                    && let Some(id) = thread["id"].as_str()
+                    && let Ok(agent) = hub.resolve_agent(id)
+                {decorate_thread(thread,&agent,&default_node);}
+                Ok(result)
+            }.await;
+            let response = match response {
+                Ok(result) => json!({"id":frontend_id,"result":result}),
+                Err(error) => {
+                    json!({"id":frontend_id,"error":{"code":-32000,"message":error.to_string()}})
+                }
+            };
+            // App Server responses and notifications must not receive a JSON-RPC response.
+            if request.get("method").is_some() && request.get("id").is_some() {
+                let _ = tx.send(response).await;
+            }
+        });
+    }
+    writer_task.abort();
+    event_task.abort();
+    let mut controllers = hub.native_controllers.lock().expect("controllers lock");
+    let _ = controlled_nodes;
+    controllers.retain(|_, value| value != &owner);
+}
+
+async fn ws_node(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let Some(credential) = hub.authenticate(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if credential.role != "node" {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(permit) = hub.ws_slots.clone().try_acquire_owned() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    ws.max_message_size(MAX_FRAME)
+        .max_frame_size(MAX_FRAME)
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            socket_connection(hub, credential, socket).await
+        })
+        .into_response()
+}
+
+async fn ws_client(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let Some(credential) = hub.authenticate(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if credential.role != "client" {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(permit) = hub.ws_slots.clone().try_acquire_owned() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    ws.max_message_size(MAX_FRAME)
+        .max_frame_size(MAX_FRAME)
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            socket_connection(hub, credential, socket).await
+        })
+        .into_response()
+}
+
+async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSocket) {
+    let (tx, mut rx) = mpsc::channel::<Value>(128);
+    let generation = if credential.role == "node" {
+        let node = credential
+            .node_id
+            .as_deref()
+            .expect("validated node identity");
+        let generation = {
+            let db = match hub.db.lock() {
+                Ok(db) => db,
+                Err(_) => return,
+            };
+            if db.execute("UPDATE nodes SET generation=generation+1,online=1,last_seen=?1 WHERE node_id=?2",params![now(),node]).is_err(){return;}
+            match db.query_row(
+                "SELECT generation FROM nodes WHERE node_id=?1",
+                [node],
+                |r| r.get(0),
+            ) {
+                Ok(g) => g,
+                Err(_) => return,
+            }
+        };
+        let mut nodes = hub.nodes.write().await;
+        if nodes
+            .get(node)
+            .is_some_and(|current| current.generation > generation)
+        {
+            return;
+        }
+        nodes.insert(
+            node.to_owned(),
+            NodeConnection {
+                generation,
+                tx: tx.clone(),
+            },
+        );
+        Some(generation)
+    } else {
+        None
+    };
+    let actor = Actor {
+        credential,
+        generation,
+        controller: None,
+    };
+    let (mut writer, mut reader) = socket.split();
+    let write_task = tokio::spawn(async move {
+        while let Some(value) = rx.recv().await {
+            if writer
+                .send(Message::Text(value.to_string().into()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let mut subscription = hub.events.subscribe();
+    let event_tx = tx.clone();
+    let client = actor.credential.role == "client";
+    let event_actor = actor.clone();
+    let event_task = tokio::spawn(async move {
+        if client {
+            loop {
+                match subscription.recv().await {
+                    Ok(event) => {
+                        let permission = match event["method"].as_str() {
+                            Some("mesh.node_event") => "mesh.native",
+                            Some("mesh.agent_updated") => "mesh.list_agents",
+                            _ => "mesh.list_nodes",
+                        };
+                        if !event_actor.allows(permission) {
+                            continue;
+                        }
+                        if event_tx.send(event).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = event_tx
+                            .send(json!({"method":"mesh.resync_required","params":{}}))
+                            .await;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    });
+    let mut window = tokio::time::Instant::now();
+    let mut count = 0u32;
+    let per_connection = Arc::new(tokio::sync::Semaphore::new(32));
+    while let Some(Ok(message)) = reader.next().await {
+        if hub.valid_generation(&actor).await.is_err() {
+            break;
+        }
+        let text = match message {
+            Message::Text(text) => text,
+            Message::Close(_) => break,
+            Message::Ping(_) | Message::Pong(_) => continue,
+            _ => break,
+        };
+        if text.len() > MAX_FRAME {
+            break;
+        }
+        if window.elapsed() >= Duration::from_secs(1) {
+            window = tokio::time::Instant::now();
+            count = 0;
+        }
+        count += 1;
+        if count > 200 {
+            let _ = tx
+                .send(json!({"error":{"code":-32029,"message":"connection rate limit exceeded"}}))
+                .await;
+            break;
+        }
+        let request: Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(_) => {
+                let _ = tx
+                    .send(json!({"id":null,"error":{"code":-32700,"message":"invalid JSON"}}))
+                    .await;
+                continue;
+            }
+        };
+        if request.get("method").is_none() {
+            if let (Some(node), Some(id), Some(generation)) = (
+                actor.credential.node_id.as_deref(),
+                request["id"].as_str(),
+                actor.generation,
+            ) {
+                let pending = {
+                    let mut all = hub.pending.lock().expect("pending lock");
+                    if all
+                        .get(id)
+                        .is_some_and(|p| p.node_id == node && p.generation == generation)
+                    {
+                        all.remove(id)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(pending) = pending {
+                    let _ = pending.tx.send(request);
+                }
+            }
+            continue;
+        }
+        let Ok(permit) = per_connection.clone().try_acquire_owned() else {
+            let _=tx.send(json!({"id":request.get("id"),"error":{"code":-32029,"message":"connection concurrency limit reached"}})).await;
+            continue;
+        };
+        let hub = hub.clone();
+        let actor = actor.clone();
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            let response = hub.answer(&actor, request.clone()).await;
+            if request.get("id").is_some() {
+                let _ = tx.send(response).await;
+            }
+        });
+    }
+    write_task.abort();
+    event_task.abort();
+    if let (Ok(node), Some(generation)) = (actor.node_id(), actor.generation) {
+        hub.disconnect(node, generation).await;
+    }
+}
+
+pub async fn run(bind: SocketAddr, db: PathBuf, credentials: PathBuf) -> Result<()> {
+    if !bind.ip().is_loopback() {
+        bail!(
+            "Hub plaintext listener must bind loopback; use SSH tunnels or a verified TLS reverse proxy"
+        );
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&credentials)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            bail!("credentials file must not be accessible to group/others (use chmod 600)");
+        }
+    }
+    let credentials: Credentials = serde_json::from_slice(&std::fs::read(credentials)?)?;
+    let hub = Arc::new(Hub::open(db, credentials)?);
+    tokio::spawn(hub.clone().maintenance());
+    let app = Router::new()
+        .route(
+            "/health",
+            get(|| async { Json(json!({"service":"codex-mesh","protocol_version":1})) }),
+        )
+        .route("/v1/node", get(ws_node))
+        .route("/v1/client", get(ws_client))
+        .route("/v1/rpc", post(rpc))
+        .route("/v1/app", get(ws_app))
+        .layer(DefaultBodyLimit::max(MAX_FRAME))
+        .with_state(hub);
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    tracing::info!(%bind,"Mesh Hub listening on loopback");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> (Hub, Actor, Actor) {
+        let first = Uuid::new_v4().to_string();
+        let second = Uuid::new_v4().to_string();
+        let credentials = Credentials {
+            credentials: vec![
+                Credential {
+                    token_sha256: "a".repeat(64),
+                    role: "node".into(),
+                    node_id: Some(first.clone()),
+                    name: "one".into(),
+                    operations: None,
+                },
+                Credential {
+                    token_sha256: "b".repeat(64),
+                    role: "node".into(),
+                    node_id: Some(second.clone()),
+                    name: "two".into(),
+                    operations: None,
+                },
+            ],
+        };
+        let a = Actor {
+            credential: credentials.credentials[0].clone(),
+            generation: Some(1),
+            controller: None,
+        };
+        let b = Actor {
+            credential: credentials.credentials[1].clone(),
+            generation: Some(1),
+            controller: None,
+        };
+        (Hub::open(":memory:".into(), credentials).unwrap(), a, b)
+    }
+    fn join(hub: &Hub, actor: &Actor) -> String {
+        let id = Uuid::new_v4().to_string();
+        hub.upsert_agent(actor,&json!({"agent":{"session_id":id,"name":"test","cwd":"/tmp/test","task_status":"idle"}})).unwrap();
+        id
+    }
+    #[test]
+    fn duplicate_native_identity_cannot_move_between_nodes() {
+        let (hub, a, b) = fixture();
+        let id = join(&hub, &a);
+        assert!(
+            hub.upsert_agent(
+                &b,
+                &json!({"agent":{"session_id":id,"name":"impostor","cwd":"/tmp"}})
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate")
+        );
+    }
+    #[test]
+    fn caller_cannot_impersonate_other_node_session() {
+        let (hub, a, b) = fixture();
+        let first = join(&hub, &a);
+        let second = join(&hub, &b);
+        assert!(
+            hub.send_message(
+                &a,
+                &json!({"session_id":second,"recipient_session_id":first,"content":"spoof"})
+            )
+            .is_err()
+        );
+        assert!(hub.send_message(&a,&json!({"session_id":first,"sender_session_id":second,"recipient_session_id":second,"content":"spoof"})).is_err());
+    }
+    #[test]
+    fn messages_are_idempotent_ordered_and_acknowledgments_are_monotonic() {
+        let (hub, a, b) = fixture();
+        let first = join(&hub, &a);
+        let second = join(&hub, &b);
+        let p = json!({"session_id":first,"recipient_session_id":second,"message_id":"test-id","content":"hello"});
+        assert_eq!(hub.send_message(&a, &p).unwrap()["duplicate"], false);
+        assert_eq!(hub.send_message(&a, &p).unwrap()["duplicate"], true);
+        let mut changed = p.clone();
+        changed["content"] = json!("different");
+        assert!(hub.send_message(&a, &changed).is_err());
+        let inbox = hub.inbox(&b, &json!({"session_id":second})).unwrap();
+        assert_eq!(inbox.as_array().unwrap().len(), 1);
+        hub.ack(
+            &b,
+            &json!({"session_id":second,"message_id":"test-id","stage":"processed"}),
+        )
+        .unwrap();
+        hub.ack(
+            &b,
+            &json!({"session_id":second,"message_id":"test-id","stage":"node_received"}),
+        )
+        .unwrap();
+        assert_eq!(
+            hub.inbox(&b, &json!({"session_id":second})).unwrap(),
+            json!([])
+        );
+        assert!(
+            hub.ack(
+                &a,
+                &json!({"session_id":first,"message_id":"test-id","stage":"processed"})
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn offline_does_not_rewrite_task_state() {
+        let (hub, a, _) = fixture();
+        let id = join(&hub, &a);
+        let agent = hub.resolve_agent(&id).unwrap();
+        assert_eq!(agent["connection_status"], "offline");
+        assert_eq!(agent["task_status"], "idle");
+        assert_eq!(agent["membership_status"], "joined");
+    }
+    #[test]
+    fn ambiguous_names_require_exact_identity() {
+        let (hub, a, b) = fixture();
+        let id = join(&hub, &a);
+        join(&hub, &b);
+        assert!(hub.resolve_agent("test").is_err());
+        assert_eq!(hub.resolve_agent(&id).unwrap()["session_id"], id);
+    }
+    #[test]
+    fn message_size_ttl_and_depth_are_bounded() {
+        let (hub, a, b) = fixture();
+        let first = join(&hub, &a);
+        let second = join(&hub, &b);
+        for extra in [
+            json!({"ttl_seconds":86401}),
+            json!({"delegation_depth":5}),
+            json!({"content":"x".repeat(MAX_CONTENT+1)}),
+        ] {
+            let mut p = json!({"session_id":first,"recipient_session_id":second,"content":"hello"});
+            p.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert!(hub.send_message(&a, &p).is_err());
+        }
+    }
+
+    #[test]
+    fn global_native_list_keeps_paths_and_excludes_left_members() {
+        let (hub, a, b) = fixture();
+        let first = join(&hub, &a);
+        let second = join(&hub, &b);
+        for (actor, id) in [(&a, &first), (&b, &second)] {
+            hub.upsert_agent(actor,&json!({"agent":{"session_id":id,"name":"test","cwd":"/data/project",
+                "native_thread":{"id":id,"cwd":"/data/project","name":"test","createdAt":1,"updatedAt":2,"turns":[]}}})).unwrap();
+        }
+        let local = a.node_id().unwrap();
+        let page = hub.global_threads(&json!({"limit":1}), local).unwrap();
+        assert_eq!(page["data"].as_array().unwrap().len(), 1);
+        assert_eq!(page["data"][0]["cwd"], "/data/project");
+        let cursor = page["nextCursor"].as_str().unwrap();
+        let next = hub
+            .global_threads(&json!({"limit":1,"cursor":cursor}), local)
+            .unwrap();
+        assert_ne!(page["data"][0]["id"], next["data"][0]["id"]);
+        let all = hub.global_threads(&json!({}), local).unwrap();
+        assert_eq!(
+            all["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t["extra"]["mesh"]["isLocal"] == true)
+                .count(),
+            1
+        );
+        hub.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE agents SET membership='left' WHERE session_id=?1",
+                [second],
+            )
+            .unwrap();
+        let all = hub.global_threads(&json!({}), local).unwrap();
+        assert_eq!(all["data"].as_array().unwrap().len(), 1);
+        assert!(
+            hub.global_threads(&json!({"cursor":"other-backend"}), local)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn native_display_metadata_does_not_rewrite_identity_or_execution_path() {
+        let mut thread =
+            json!({"id":"original-native-id","cwd":"/home/remote/projects/demo","extra":{}});
+        let agent = json!({"node_id":"remote-node","node_name":"gpuplct","home_dir":"/home/remote","connection_status":"offline"});
+        decorate_thread(&mut thread, &agent, "local-node");
+        assert_eq!(thread["cwd"], "/home/remote/projects/demo");
+        assert_eq!(thread["id"], "original-native-id");
+        assert_eq!(thread["extra"]["mesh"]["homeDir"], "/home/remote");
+        assert_eq!(thread["extra"]["mesh"]["connectionStatus"], "offline");
+        assert_eq!(thread["extra"]["mesh"]["isLocal"], false);
+    }
+
+    #[test]
+    fn approvals_correlate_backend_collisions_replay_and_resolution() {
+        let mut routes = ApprovalRoutes::default();
+        let first = routes.register("ascend", &json!(7)).unwrap();
+        let second = routes.register("gpuplct", &json!(7)).unwrap();
+        let string_id = routes.register("ascend", &json!("7")).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(first, string_id);
+        assert_eq!(routes.register("ascend", &json!(7)), Some(first.clone()));
+        assert_eq!(routes.respond(&first).unwrap(), ("ascend".into(), json!(7)));
+        assert!(routes.respond(&first).is_err());
+        assert!(routes.register("ascend", &json!(7)).is_none());
+        assert_eq!(routes.resolve("ascend", &json!(7)), Some(first));
+        assert_eq!(
+            routes.respond(&second).unwrap(),
+            ("gpuplct".into(), json!(7))
+        );
+        assert_eq!(
+            routes.respond(&string_id).unwrap(),
+            ("ascend".into(), json!("7"))
+        );
+    }
+}
