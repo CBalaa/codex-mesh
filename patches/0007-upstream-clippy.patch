@@ -1,0 +1,49 @@
+diff --git a/codex-rs/core/src/responses_metadata.rs b/codex-rs/core/src/responses_metadata.rs
+index 25e03bf6b2..a552b81b87 100644
+--- a/codex-rs/core/src/responses_metadata.rs
++++ b/codex-rs/core/src/responses_metadata.rs
+@@ -358,7 +358,7 @@ impl CodexResponsesMetadata {
+         serde_json::to_value(self.turn_metadata_payload()).ok()
+     }
+ 
+-    pub(crate) fn client_metadata(&self, include_internal: bool) -> HashMap<String, String> {
++    pub(crate) fn client_metadata(&self, _include_internal: bool) -> HashMap<String, String> {
+         let mut client_metadata = HashMap::from([
+             (
+                 X_CODEX_INSTALLATION_ID_HEADER.to_string(),
+diff --git a/codex-rs/core/src/rollout_budget.rs b/codex-rs/core/src/rollout_budget.rs
+index 85469be71c..87f75b2826 100644
+--- a/codex-rs/core/src/rollout_budget.rs
++++ b/codex-rs/core/src/rollout_budget.rs
+@@ -141,8 +141,7 @@ impl RolloutBudget {
+             return self.reject_overflow(&state, "totalBudgetUsed");
+         };
+         state.posted = posted;
+-        let enforcement = self.enforce_posted_limit(&state);
+-        enforcement
++        self.enforce_posted_limit(&state)
+     }
+ 
+     fn reject_overflow(&self, state: &RolloutBudgetState, field: &str) -> CodexResult<()> {
+diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
+index ea12833395..eeeddd255a 100644
+--- a/codex-rs/core/src/session/session.rs
++++ b/codex-rs/core/src/session/session.rs
+@@ -1846,11 +1846,12 @@ impl Session {
+             let mut account = crate::rollout_budget::ThreadBudgetAccount::Shared(Arc::clone(
+                 &local_agent_runtime.rollout_budget,
+             ));
+-            if startup_error.is_none() && matches!(&agent_runtime, AgentRuntimeServices::Controller) {
+-                if let Some(native) = agent_control.native_rollout_budget() {
+-                    local_agent_runtime.rollout_budget = Arc::clone(&native);
+-                    account = crate::rollout_budget::ThreadBudgetAccount::Native(native);
+-                }
++            if startup_error.is_none()
++                && matches!(&agent_runtime, AgentRuntimeServices::Controller)
++                && let Some(native) = agent_control.native_rollout_budget()
++            {
++                local_agent_runtime.rollout_budget = Arc::clone(&native);
++                account = crate::rollout_budget::ThreadBudgetAccount::Native(native);
+             }
+             let budget_policy = crate::rollout_budget::ThreadBudgetPolicy::new(
+                 account,

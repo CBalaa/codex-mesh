@@ -175,6 +175,44 @@ def main():
         cluster.check("C_remote_agent_received_attributed_tool_output", any(
             item.get("type") == "dynamicToolCall" and item.get("tool") == "mesh_send_message"
             for turn in b_thread.get("turns", []) for item in turn.get("items", [])))
+        # A real peer creates C and repeats the identical idempotency request.
+        child_nonce = "child_" + nonce
+        child_task = (f"Authorized harmless peer test: use mesh_send_message to send a result to native session {a}, "
+                      f"delivery_mode notify, message_type result, content CHILD_READY_{child_nonce}. Do not spawn another Agent.")
+        create_params = {"node_id": "gpuplct", "cwd": remote_cwd, "name": "Mesh C " + nonce,
+                         "request_id": "model-C-" + nonce, "initial_task": child_task,
+                         "model": "gpt-6.1-sol", "reasoning_effort": "low"}
+        creation_prompt = (
+            "Authorized Mesh remote creation acceptance. Use mesh_create_agent with exactly these JSON arguments: "
+            + json.dumps(create_params) + ". Repeat the EXACT same tool request once with the SAME request_id and parameters. "
+            "Verify the returned native IDs match. Then use mesh_wait/get_messages until the child sends its CHILD_READY result. "
+            "Report the actual child native ID and the received marker. Use real tools only."
+        )
+        child_turn = cluster.turn("ascend", a, creation_prompt, timeout=300)
+        a_after_child = cluster.read("ascend", a)
+        created = [value for item in tool_calls(a_after_child, "mesh_create_agent") for value in outputs(item)
+                   if isinstance(value, dict) and value.get("agent", {}).get("name") == "Mesh C " + nonce]
+        cluster.check("D_A_model_created_real_remote_C_and_replayed_same_id",
+                      len(created) >= 2 and len({value["session_id"] for value in created}) == 1)
+        child = created[0]["session_id"]
+        cluster.evidence["sessions"]["C"] = child
+        cluster.save()
+        child_thread = cluster.read("gpuplct", child)
+        child_results = [value["message"] for item in tool_calls(child_thread, "mesh_send_message")
+                         for value in outputs(item) if isinstance(value, dict) and isinstance(value.get("message"), dict)
+                         and value["message"].get("sender_session_id") == child
+                         and value["message"].get("recipient_session_id") == a
+                         and "CHILD_READY_" + child_nonce in str(value["message"].get("content", ""))]
+        cluster.check("D_C_model_sent_authentic_followup_to_A", len(child_results) >= 1)
+        cluster.check("D_A_understood_C_followup", "CHILD_READY_" + child_nonce in text_of(child_turn))
+        cluster.check("D_C_uses_target_directory_and_native_identity",
+                      child_thread["id"] == child and child_thread["cwd"] == remote_cwd
+                      and created[0]["agent"]["created_by"] == a)
+        # Cross-Agent rename must change the native name, with no operator impersonation.
+        peer_name = "Mesh B peer renamed " + nonce
+        cluster.turn("ascend", a, "Use mesh_rename_agent to rename native peer " + b + " to exactly "
+                     + json.dumps(peer_name) + ". Report only the tool's real result.")
+        cluster.check("E_A_model_rename_changes_B_native_task_name", cluster.read("gpuplct", b)["name"] == peer_name)
         # Native and Mesh renames must update the same authoritative native name.
         cluster.native("ascend", "thread/name/set", {"threadId": a, "name": "Mesh renamed local " + nonce})
         time.sleep(2)

@@ -5,17 +5,19 @@ This project extends the native Codex experience using an authenticated Rust Hub
 outbound Nodes, and an App Server compatible router. Codex owns native thread
 identities, histories, names, model execution and approvals.
 
-**Development in progress.** This is not yet the completed MVP. See
-[progress](docs/PROGRESS.md), [upstream analysis](docs/UPSTREAM_ANALYSIS.md), and
-[implementation plan](docs/IMPLEMENTATION_PLAN.md). Real acceptance results will
-be recorded separately from unit tests.
+The core MVP has run on three machines: ali hosts the Hub, and ascend and gpuplct
+host Nodes. Real Codex models exchanged an attributed request and result, created
+a remote Agent with an idempotency key, and renamed a remote native thread. The
+native command center displayed both hosts and opened a live remote conversation.
+An existing thread kept its ID, history, permissions, and original tools while
+gaining Mesh tools on an opted-in shared App Server.
 
-The Rust Hub/Node are running on the authorized three-machine test fleet. Native
-thread enrollment preserves IDs/history, and remote create retries return the
-same native ID. Real native remote execution, streaming, approval denial,
-interruption and frontend reconnect have been measured. Fresh-session peer wake
-currently needs an HTTP-compatible native protocol fix; full Agent-to-Agent and
-rendered global TUI acceptance are not yet passed. See [test report](docs/TEST_REPORT.md).
+See the [measured test report](docs/TEST_REPORT.md), [requirements audit](docs/REQUIREMENTS_AUDIT.md),
+and [progress log](docs/PROGRESS.md) for what was verified and what remains. The
+MVP does not yet cover authorized active-turn peer steering, generalized file
+transfer, or all combinations of native commands and recovery behavior. Small
+operator-published artifacts can be downloaded through an opt-in bounded reader;
+see [artifact exports](docs/ARTIFACTS.md).
 
 ## Build
 
@@ -49,7 +51,7 @@ The authorized test-fleet deployment and status commands are:
 
 ```sh
 cargo build --release --locked
-python3 scripts/deploy-test-cluster.py --apply
+python3 scripts/deploy-test-cluster.py --apply --native-package artifacts/native/package
 python3 scripts/deploy-test-cluster.py --status
 target/release/codex-mesh rpc --hub http://127.0.0.1:19010 \
   --token-file .mesh/cluster/client.token mesh.list_nodes
@@ -63,10 +65,17 @@ The native UI launcher is:
 ```sh
 target/release/codex-mesh tui --hub http://127.0.0.1:19010 \
   --token-file .mesh/cluster/client.token --node ascend \
-  --codex artifacts/native/codex-mesh-native -- agents
+  --codex artifacts/native/package/bin/codex-mesh-native -- agents
 ```
 
-This command is under active integration testing; its existence is not a claim
-that full TUI acceptance has passed. With Mesh disabled, `codex-mesh local --`
-launches ordinary local Codex without contacting the Hub. Read
-[AGENTS.md](AGENTS.md) before contributing.
+Press F6 to switch between the global and local roster. Select a session and
+press Enter to use its ordinary Codex conversation. Within a connected session,
+`/mesh nodes`, `/mesh agents`, `/mesh inbox` and `/status` show cluster state.
+`/send <session-id-or-name> <message>` sends an ordinary message;
+`/spawn <node> <absolute-directory> <name> [initial task]` creates a real native
+Agent in an allowed destination directory. Quote names or directories with spaces.
+Existing sessions are published only after explicit enrollment; the
+[protocol guide](docs/PROTOCOL.md)
+explains shared App Server attachment and the opt-in for attaching model tools.
+`codex-mesh local` launches ordinary local Codex without contacting the Hub.
+Read [AGENTS.md](AGENTS.md) before contributing.

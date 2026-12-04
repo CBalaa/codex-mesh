@@ -52,8 +52,19 @@ impl AppServer {
     /// tool calls require replies through `respond`/`respond_error`. Notification
     /// subscribers must reconcile native state after `RecvError::Lagged`.
     pub async fn spawn(codex: &str) -> Result<(Arc<Self>, mpsc::Receiver<Value>)> {
-        let mut child = Command::new(codex)
-            .args(["app-server", "--stdio"])
+        Self::spawn_with_mesh_tools(codex, false).await
+    }
+
+    pub async fn spawn_with_mesh_tools(
+        codex: &str,
+        mesh_tools: bool,
+    ) -> Result<(Arc<Self>, mpsc::Receiver<Value>)> {
+        let mut command = Command::new(codex);
+        command.args(["app-server", "--stdio"]);
+        if mesh_tools {
+            command.arg("--mesh-tools");
+        }
+        let mut child = command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit())

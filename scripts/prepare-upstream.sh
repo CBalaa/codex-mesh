@@ -20,13 +20,5 @@ if (( ${#patches[@]} == 0 )); then
     printf 'No upstream patches found.\n' >&2
     exit 1
 fi
-for patch in "${patches[@]}"; do
-    if git -C "$source_dir" apply --reverse --check "$patch" 2>/dev/null; then
-        printf 'Already applied: %s\n' "${patch##*/}"
-    else
-        git -C "$source_dir" apply --check "$patch"
-        git -C "$source_dir" apply "$patch"
-        printf 'Applied: %s\n' "${patch##*/}"
-    fi
-done
+python3 "$project_root/scripts/check-native-patches.py" --upstream "$source_dir" --prepare
 printf 'Prepared %s at %s\n' "$source_dir" "$baseline"

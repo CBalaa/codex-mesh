@@ -1,6 +1,20 @@
 //! Shared filters for native thread/list, using native data and request semantics.
 use serde_json::Value;
 
+pub fn event_thread(event: &Value) -> Option<&str> {
+    event
+        .pointer("/params/threadId")
+        .and_then(Value::as_str)
+        .or_else(|| event.pointer("/params/thread/id").and_then(Value::as_str))
+}
+
+pub fn public_node_event(event: &Value) -> bool {
+    matches!(
+        event["method"].as_str(),
+        Some("deprecationNotice" | "mesh/resyncRequired")
+    )
+}
+
 pub fn matches(thread: &Value, p: &Value) -> bool {
     for (parameter, field) in [("sectionId", "section"), ("projectId", "projectId")] {
         if let Some(requested) = p.get(parameter) {
@@ -64,5 +78,23 @@ mod tests {
         ));
         assert!(!matches(&normal, &json!({"projectId":"project"})));
         assert!(!matches(&normal, &json!({"excludedThreadIds":["one"]})));
+    }
+
+    #[test]
+    fn both_native_event_identity_shapes_are_scoped() {
+        assert_eq!(
+            event_thread(&json!({"params":{"threadId":"direct"}})),
+            Some("direct")
+        );
+        assert_eq!(
+            event_thread(&json!({"params":{"thread":{"id":"nested"}}})),
+            Some("nested")
+        );
+        assert!(!public_node_event(
+            &json!({"method":"account/rateLimits/updated"})
+        ));
+        assert!(!public_node_event(
+            &json!({"method":"item/commandExecution/requestApproval"})
+        ));
     }
 }

@@ -3,8 +3,9 @@
 
 Uses a private native Unix App Server plus an ephemeral local Hub and Node; never
 touches deployed cluster services/default daemons or reads unrelated histories.
-No new model turns are started. Existing saved history must come from an explicit
-earlier project-owned native probe. Requires the ignored websockets environment.
+No new model turns are started unless --privacy-turn is explicitly selected.
+Existing saved history must come from an explicit earlier project-owned native
+probe. Requires the ignored websockets environment.
 """
 
 import argparse
@@ -26,7 +27,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-from websockets.asyncio.client import unix_connect
+from websockets.asyncio.client import connect, unix_connect
+from websockets.exceptions import ConnectionClosed
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("mesh_native_router_probe", ROOT / "scripts/native-router-probe.py")
@@ -63,7 +65,7 @@ async def ready_native(process, path):
 
 async def native_client(socket_path, thread_id):
     socket = await unix_connect(str(socket_path), max_size=8 * 1024 * 1024, open_timeout=10)
-    client = router.RouterClient(socket, 60, thread_id)
+    client = OriginalOwnerClient(socket, 120, thread_id)
     try:
         await client.call("initialize", {"clientInfo": {"name": "mesh-original-owner-probe", "version": "0.1.0"}, "capabilities": {"experimentalApi": True}})
         await socket.send(json.dumps({"method": "initialized", "params": {}}))
@@ -71,6 +73,160 @@ async def native_client(socket_path, thread_id):
     except Exception:
         await client.close()
         raise
+
+
+class OriginalOwnerClient(router.RouterClient):
+    """Original non-Mesh frontend for this script's own native sessions only."""
+
+    def __init__(self, socket, timeout, target):
+        self.private_nonce = None
+        self.private_tool_calls = []
+        self.private_approval_ids = []
+        self.private_resolved_ids = []
+        super().__init__(socket, timeout, target)
+
+    async def read(self):
+        try:
+            async for raw in self.socket:
+                message = json.loads(raw)
+                if "method" not in message:
+                    future = self.pending.pop(json.dumps(message.get("id")), None)
+                    if future is not None and not future.done():
+                        if "error" in message:
+                            future.set_exception(RuntimeError(str(message["error"].get("message"))))
+                        else:
+                            future.set_result(message.get("result"))
+                    continue
+                method = message["method"]
+                params = message.get("params", {})
+                thread = params.get("threadId") or params.get("thread", {}).get("id")
+                if thread == self.target:
+                    self.events[method] += 1
+                    if method == "turn/completed":
+                        turn = params.get("turn", {})
+                        self.completions[turn.get("id")] = turn
+                    if method == "serverRequest/resolved":
+                        self.private_resolved_ids.append(params.get("requestId"))
+                if "id" in message:
+                    if thread != self.target:
+                        # Every session on this isolated backend belongs to the
+                        # test, but approvals still follow the selected owner.
+                        self.unhandled_external_requests += 1
+                        continue
+                    if method == "item/tool/call" and params.get("tool") == "original_host_probe":
+                        arguments = params.get("arguments", {})
+                        valid = isinstance(arguments, dict) and arguments.get("nonce") == self.private_nonce
+                        self.private_tool_calls.append({
+                            "threadMatches": thread == self.target,
+                            "nonceMatches": valid,
+                            "nativeCallIdPresent": bool(params.get("callId")),
+                        })
+                        response = {"id": message["id"], "result": {"success": valid, "contentItems": [{"type": "inputText", "text": "Original frontend handled nonce " + str(self.private_nonce)}]}}
+                    elif method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+                        self.private_approval_ids.append(message["id"])
+                        response = {"id": message["id"], "result": {"decision": "decline"}}
+                    elif method == "item/permissions/requestApproval":
+                        response = {"id": message["id"], "result": {"permissions": {}, "scope": "turn"}}
+                    else:
+                        response = {"id": message["id"], "error": {"code": -32601, "message": "original test frontend does not authorize this request"}}
+                    await self.socket.send(json.dumps(response))
+                self.changed.set()
+        except Exception as error:
+            for future in self.pending.values():
+                if not future.done():
+                    future.set_exception(error)
+            self.pending.clear()
+        finally:
+            self.changed.set()
+
+
+class HubObserver:
+    """Collect only this isolated Hub's events in memory; emit counts, no text."""
+
+    def __init__(self, socket):
+        self.socket = socket
+        self.messages = []
+        self.barriers = {}
+        self.task = asyncio.create_task(self.read())
+
+    @classmethod
+    async def open(cls, port, token):
+        socket = await connect(f"ws://127.0.0.1:{port}/v1/client", additional_headers={"Authorization": "Bearer " + token}, proxy=None, open_timeout=10)
+        observer = cls(socket)
+        await observer.barrier()
+        return observer
+
+    async def read(self):
+        async for raw in self.socket:
+            message = json.loads(raw)
+            if "method" not in message and message.get("id") in self.barriers:
+                future = self.barriers.pop(message["id"])
+                if not future.done():
+                    future.set_result(message)
+            else:
+                self.messages.append(message)
+
+    async def barrier(self):
+        request_id = "observer-" + uuid.uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self.barriers[request_id] = future
+        await self.socket.send(json.dumps({"id": request_id, "method": "mesh.list_nodes", "params": {}}))
+        reply = await asyncio.wait_for(future, 15)
+        if "error" in reply:
+            raise RuntimeError("isolated Hub event subscriber rejected barrier")
+
+    async def close(self):
+        try:
+            await self.socket.close()
+            await self.task
+        except ConnectionClosed:
+            # Hub's bounded server task may close TCP without echoing a close
+            # frame. This client already requested disconnect; cleanup must
+            # continue and reap every separately owned test process.
+            pass
+
+
+async def unjoined_privacy_turn(original, observer, workspace, check, evidence):
+    nonce = "MESH_UNJOINED_PRIVATE_" + uuid.uuid4().hex
+    started = await original.call("thread/start", {
+        "cwd": str(workspace), "sandbox": "read-only", "approvalPolicy": "on-request",
+        "approvalsReviewer": "user", "config": {"model_reasoning_effort": "low"},
+        "dynamicTools": [{"type": "function", "name": "original_host_probe",
+            "description": "A harmless tool provided only by this original frontend, never by Mesh.",
+            "inputSchema": {"type": "object", "properties": {"nonce": {"type": "string"}}, "required": ["nonce"], "additionalProperties": False}}],
+    })
+    private_id = started["thread"]["id"]
+    private_name = "Unjoined original frontend " + nonce
+    original.target = private_id
+    original.private_nonce = nonce
+    await original.call("thread/name/set", {"threadId": private_id, "name": private_name})
+    prompt = (
+        "This is a harmless privacy test for your original native frontend. "
+        f"Call original_host_probe exactly once with nonce {nonce!r}. "
+        "Then request human approval using exec_command to run `printf mesh-unjoined-approval` "
+        "with sandbox_permissions=require_escalated and justification='Unjoined frontend privacy test'. "
+        "The original frontend will decline. Do not retry, inspect files, use other tools, create "
+        "subagents, or contact Mesh. Finish with the nonce."
+    )
+    turn_id = await original.turn(prompt)
+    evidence["privacyThreadId"] = private_id
+    evidence["privacyTurnId"] = turn_id
+    completed = await original.completed(turn_id)
+    check("privacyOwnUnjoinedGenuineTurnCompleted", completed.get("status") == "completed")
+    check("privacyOriginalNonMeshToolHostStillWorks", len(original.private_tool_calls) == 1 and all(call["threadMatches"] and call["nonceMatches"] and call["nativeCallIdPresent"] for call in original.private_tool_calls))
+    check("privacyOriginalFrontendReceivedAndDeclinedApproval", len(original.private_approval_ids) == 1 and original.private_approval_ids[0] in original.private_resolved_ids)
+    await original.call("thread/name/set", {"threadId": private_id, "name": private_name + " renamed"})
+    # Allow actual Node and Hub event forwarding tasks to drain, then prove the
+    # subscribed WS is live with an authenticated barrier on that same socket.
+    await asyncio.sleep(0.5)
+    await observer.barrier()
+    leaked = [message for message in observer.messages if private_id in json.dumps(message) or nonce in json.dumps(message)]
+    check("privacyUnjoinedIdNameContentHistoryAndApprovalNeverReachHubEvents", len(leaked) == 0)
+    evidence["privacyObservedHubEventCount"] = len(observer.messages)
+    evidence["privacyPrivateEventLeaks"] = len(leaked)
+    evidence["privacyOriginalToolCalls"] = original.private_tool_calls
+    evidence["privacyOriginalApprovalCount"] = len(original.private_approval_ids)
+    return private_id, nonce
 
 
 def owned_hub_port(process):
@@ -171,7 +327,7 @@ async def probe(args):
     binary = run_dir / "codex-mesh"
     shutil.copyfile(source_binary, binary)
     binary.chmod(0o700)
-    native = node = hub = original = None
+    native = node = hub = original = observer = None
     logs = []
     evidence = {
         "startedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -179,7 +335,8 @@ async def probe(args):
         "mock": False, "threadId": thread_id, "runDirectory": str(run_dir),
         "meshBinarySha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
         "nativeVersion": subprocess.check_output([args.codex, "--version"], text=True).strip(),
-        "modelTurnsStartedByThisProbe": 0, "meshToolsAttached": False,
+        "modelTurnsStartedByThisProbe": 0, "privacyTurnRequested": args.privacy_turn,
+        "meshToolsAttached": False,
         "checks": {}, "passed": False,
     }
 
@@ -256,6 +413,13 @@ async def probe(args):
             raise TimeoutError("isolated external-endpoint Node not online")
         before_join = await asyncio.to_thread(rpc, port, client_token, "mesh.list_agents")
         check("existingSessionNotAdvertisedBeforeExplicitJoin", not any(agent["session_id"] == thread_id for agent in before_join["agents"]))
+        if args.privacy_turn:
+            observer = await HubObserver.open(port, client_token)
+            evidence["modelTurnsStartedByThisProbe"] = 1
+            private_id, private_nonce = await unjoined_privacy_turn(original, observer, workspace, check, evidence)
+            agents = await asyncio.to_thread(rpc, port, client_token, "mesh.list_agents")
+            check("privacyUnjoinedSessionNeverAdvertised", not any(agent["session_id"] == private_id for agent in agents["agents"]))
+            original.target = thread_id
         # Before the original operator restores this saved native ID, Node must
         # refuse to become an implicit second runtime owner. This always runs,
         # including fresh reproductions without another historical test file.
@@ -280,6 +444,24 @@ async def probe(args):
         listed = await asyncio.to_thread(rpc, port, client_token, "mesh.list_agents")
         agent = next((item for item in listed["agents"] if item["session_id"] == thread_id), None)
         check("HubDiscoversExactOriginalSessionOnAttachedNode", agent is not None and agent["node_id"] == node_id and agent["name"] == saved["name"] and agent["cwd"] == saved["cwd"])
+        if observer is not None:
+            await original.call("thread/name/set", {"threadId": thread_id, "name": saved["name"] + " joined-event-test"})
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                scoped = [message for message in observer.messages if message.get("method") == "mesh.node_event" and (
+                    message.get("params", {}).get("event", {}).get("params", {}).get("threadId") == thread_id
+                    or message.get("params", {}).get("event", {}).get("params", {}).get("thread", {}).get("id") == thread_id)]
+                if scoped:
+                    break
+                await asyncio.sleep(0.1)
+            check("privacyJoinedNativeEventsStillReachHubSubscriber", len(scoped) > 0)
+            await original.call("thread/name/set", {"threadId": thread_id, "name": saved["name"]})
+            await asyncio.sleep(0.2)
+            await observer.barrier()
+            private_leaks = [message for message in observer.messages if private_id in json.dumps(message) or private_nonce in json.dumps(message)]
+            check("privacyUnjoinedSessionRemainsAbsentAfterJoinedEventDelivery", len(private_leaks) == 0)
+            evidence["privacyJoinedNativeEventCount"] = len(scoped)
+            evidence["privacyPrivateEventLeaks"] = len(private_leaks)
         check("NodeDidNotSpawnAnotherNativeRuntime", node.poll() is None and not child_pids(node) and native.poll() is None)
         observed_policy = await asyncio.to_thread(rpc, port, client_token, "mesh.native", {"node_id": node_id, "request": {"method": "thread/resume", "params": {"threadId": thread_id}}})
         check("NodeNativeResumePreservesSafetyPolicy", all(observed_policy.get(key) == value for key, value in safety.items()))
@@ -292,13 +474,37 @@ async def probe(args):
     except Exception as exc:
         evidence["error"] = type(exc).__name__ + ": " + str(exc)
     finally:
-        if original is not None:
-            await original.close()
-        # No new model turns were issued; the only loaded source thread was
-        # already verified terminal in the preceding original probe.
-        await terminate_owned(node)
-        await terminate_owned(hub)
-        await terminate_owned(native)
+        if original is not None and args.privacy_turn and evidence.get("privacyTurnId"):
+            # A timeout never authorizes killing an unobserved model turn. Read
+            # this exact own test turn, interrupt only if still active, and wait
+            # for native terminal evidence before reaping the owned backend.
+            try:
+                private = (await original.call("thread/read", {"threadId": evidence["privacyThreadId"], "includeTurns": True}))["thread"]
+                turn = next((turn for turn in private.get("turns", []) if turn["id"] == evidence["privacyTurnId"]), None)
+                if turn and turn["status"] not in ("completed", "failed", "interrupted"):
+                    original.target = evidence["privacyThreadId"]
+                    await original.call("turn/interrupt", {"threadId": evidence["privacyThreadId"], "turnId": evidence["privacyTurnId"]})
+                    turn = await original.completed(evidence["privacyTurnId"])
+                evidence["privacyOwnTurnTerminalBeforeCleanup"] = bool(turn) and turn["status"] in ("completed", "failed", "interrupted")
+            except Exception as cleanup_error:
+                evidence["privacyCleanupError"] = str(cleanup_error)
+                evidence["privacyOwnTurnTerminalBeforeCleanup"] = False
+                evidence["passed"] = False
+        for label, client in (("observer", observer), ("original", original)):
+            if client is not None:
+                try:
+                    await client.close()
+                except Exception as cleanup_error:
+                    evidence.setdefault("clientCleanupErrors", []).append({"client": label, "error": str(cleanup_error)})
+                    evidence["passed"] = False
+        # All owned turns are terminal; original saved history is retained in
+        # native storage and only isolated test process handles are reaped.
+        for label, process in (("Node", node), ("Hub", hub), ("native", native)):
+            try:
+                await terminate_owned(process)
+            except Exception as cleanup_error:
+                evidence.setdefault("processCleanupErrors", []).append({"process": label, "error": str(cleanup_error)})
+                evidence["passed"] = False
         for stream in logs:
             stream.close()
         evidence["ownedProcessesReaped"] = all(process is None or process.poll() is not None for process in (node, hub, native))
@@ -316,6 +522,7 @@ def main():
     original.add_argument("--original-evidence", default=str(ROOT / ".mesh/external-native-evidence.json"))
     original.add_argument("--original-output", help="captured successful real ignored-test stdout; preserves its exact emitted metadata")
     parser.add_argument("--evidence", default=str(ROOT / ".mesh/existing-join-evidence.json"))
+    parser.add_argument("--privacy-turn", action="store_true", help="run one genuine own unjoined tool/approval turn and prove no Hub event leak")
     return asyncio.run(probe(parser.parse_args()))
 
 

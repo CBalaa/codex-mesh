@@ -17,6 +17,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.request
 import uuid
@@ -240,7 +241,58 @@ def wait_nodes(expected, timeout=60):
     raise RuntimeError("cluster readiness deadline expired: " + str(last_error))
 
 
-def apply(binary, native_codex=None):
+def native_package(source, local_parent, remote_parent):
+    source = Path(source).resolve(strict=True)
+    expected = source / "bin/codex-mesh-native"
+    if not expected.is_file() or not (source / "bin/codex-code-mode-host").is_file():
+        raise RuntimeError("native package must contain the CLI and its code-mode host helper")
+    digest = hashlib.sha256()
+    for path in sorted(source.rglob("*")):
+        relative = path.relative_to(source)
+        if path.is_symlink():
+            resolved = path.resolve(strict=True)
+            if source not in resolved.parents:
+                raise RuntimeError("native package symlink escapes package")
+            digest.update(str(relative).encode() + b"\0link\0" + os.readlink(path).encode())
+        elif path.is_file():
+            digest.update(str(relative).encode() + b"\0file\0")
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+    identity = digest.hexdigest()
+    local_destination = local_parent / ("native-" + identity)
+    if not local_destination.exists():
+        temporary = local_destination.with_name(local_destination.name + ".new-" + uuid.uuid4().hex)
+        shutil.copytree(source, temporary, symlinks=True)
+        temporary.replace(local_destination)
+    archive = ROOT / ".mesh/deployment-builds" / ("native-package-" + identity + ".tar.gz")
+    if not archive.exists():
+        temporary = archive.with_name(archive.name + ".new")
+        with tarfile.open(temporary, "w:gz", compresslevel=1) as bundle:
+            bundle.add(source, arcname="package", recursive=True)
+        temporary.replace(archive)
+    remote_archive = remote_parent / ("native-package-" + identity + ".tar.gz")
+    remote_destination = remote_parent / ("native-" + identity)
+    remote("gpuplct", ["mkdir", "-p", remote_parent])
+    exists = remote("gpuplct", ["test", "-x", remote_destination / "bin/codex-mesh-native"], check=False)
+    if exists.returncode:
+        run(["scp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", archive, "gpuplct:" + str(remote_archive)])
+        temporary = remote_destination.with_name(remote_destination.name + ".new-" + uuid.uuid4().hex)
+        remote("gpuplct", ["mkdir", "-m", "700", temporary])
+        remote("gpuplct", ["tar", "--no-same-owner", "--strip-components=1", "-xzf", remote_archive, "-C", temporary])
+        remote("gpuplct", ["mv", temporary, remote_destination])
+    local_cli = local_destination / "bin/codex-mesh-native"
+    remote_cli = remote_destination / "bin/codex-mesh-native"
+    remote_check = {"version": remote("gpuplct", [remote_cli, "--version"]).stdout.strip()}
+    remote_check["dynamicDependencies"] = remote("gpuplct", ["ldd", remote_cli]).stdout.strip()
+    if "not found" in remote_check["dynamicDependencies"]:
+        raise RuntimeError("native package has missing target dependencies")
+    return str(local_cli), remote_cli, {"package_sha256": identity, "ascend": str(local_cli), "gpuplct": str(remote_cli),
+                                     "sha256": hashlib.sha256(expected.read_bytes()).hexdigest(),
+                                     "version": run([local_cli, "--version"]).stdout.strip(), "gpuplct_checks": remote_check}
+
+
+def apply(binary, native_codex=None, native_package_path=None, artifact_exports=False):
     source = Path(binary).resolve(strict=True)
     binary_bytes = source.read_bytes()
     binary_digest = hashlib.sha256(binary_bytes).hexdigest()
@@ -323,6 +375,8 @@ def apply(binary, native_codex=None):
         native_metadata = {"sha256": native_digest, "ascend": str(local_native),
                            "gpuplct": str(gpu_native), "gpuplct_checks": native_check,
                            "version": run([local_native, "--version"]).stdout.strip()}
+    elif native_package_path:
+        local_codex, gpu_codex, native_metadata = native_package(native_package_path, local_binary.parent, gpu_binary.parent)
     hub_credentials = {"credentials": [
         {"name": name, "role": "node", "node_id": identity[name]["node_id"], "token_sha256": hashlib.sha256(identity[name]["token"].encode()).hexdigest()}
         for name in ("ascend", "gpuplct")
@@ -341,6 +395,14 @@ def apply(binary, native_codex=None):
         "allowed_directories": [str(gpu_workspace)], "max_agents": 16,
         "auto_wake": True, "max_auto_wakes": 4,
     }
+    gpu_directories = [gpu_base, gpu_state, gpu_binary.parent, gpu_workspace]
+    if artifact_exports:
+        local_exports = local_state / "published-artifacts"
+        local_exports.mkdir(mode=0o700, exist_ok=True)
+        local_config["artifact_export_dir"] = str(local_exports)
+        gpu_exports = gpu_state / "published-artifacts"
+        gpu_directories.append(gpu_exports)
+        gpu_config["artifact_export_dir"] = str(gpu_exports)
     private_write(CLUSTER / "ascend.token", identity["ascend"]["token"] + "\n")
     private_json(CLUSTER / "ascend.json", local_config)
     hub_unit = render("codex-mesh-test-hub.service.in", {
@@ -354,7 +416,7 @@ def apply(binary, native_codex=None):
         [entry(ali_state / "credentials.json", json.dumps(hub_credentials))],
         [entry(Path(ali["home"]) / ".config/systemd/user" / HUB_UNIT, hub_unit, 0o644)],
         [ali_state / "service.log"])
-    install_remote("gpuplct", [gpu_base, gpu_state, gpu_binary.parent, gpu_workspace],
+    install_remote("gpuplct", gpu_directories,
         [entry(gpu_state / "config.json", json.dumps(gpu_config)), entry(gpu_state / "node.token", identity["gpuplct"]["token"] + "\n")],
         [entry(Path(gpu["home"]) / ".config/systemd/user" / NODE_UNIT, gpu_unit, 0o644)],
         [gpu_state / "service.log"])
@@ -395,6 +457,7 @@ def apply(binary, native_codex=None):
         },
         "remote_binary_checks": verified,
         "native_codex": native_metadata,
+        "artifact_exports_enabled": artifact_exports,
     }
     private_json(CLUSTER / "manifest.json", manifest)
     for host in ("ali", "gpuplct", None):
@@ -437,11 +500,15 @@ def main():
     action.add_argument("--status", action="store_true", help="read real cluster node metadata")
     action.add_argument("--stop", action="store_true", help="stop managed project test units; keep all state")
     parser.add_argument("--binary", default=str(ROOT / "target/release/codex-mesh"))
-    parser.add_argument("--native-codex", help="separate patched native Codex artifact for both Nodes; never replaces installed codex")
+    native = parser.add_mutually_exclusive_group()
+    native.add_argument("--native-codex", help="single native CLI artifact (requires its dependencies already available)")
+    native.add_argument("--native-package", help="complete separate native package with helpers/resources for both Nodes")
+    parser.add_argument("--enable-test-artifact-exports", action="store_true",
+                        help="opt in to empty project-controlled export directories on the test Nodes")
     args = parser.parse_args()
     try:
         if args.apply:
-            apply(args.binary, args.native_codex)
+            apply(args.binary, args.native_codex, args.native_package, args.enable_test_artifact_exports)
         elif args.status:
             print(json.dumps(rpc("mesh.list_nodes"), indent=2))
         else:

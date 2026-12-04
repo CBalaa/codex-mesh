@@ -1,5 +1,7 @@
 mod appserver;
+mod artifacts;
 mod bridge;
+mod capabilities;
 mod hub;
 mod native_thread;
 mod node;
@@ -69,6 +71,18 @@ enum Command {
         #[arg(default_value = "{}")]
         params: String,
     },
+    /// Download one small file explicitly published by a Node operator.
+    Artifact {
+        #[arg(long)]
+        hub: String,
+        #[arg(long)]
+        token_file: PathBuf,
+        #[arg(long)]
+        node: String,
+        name: String,
+        #[arg(long)]
+        output: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -132,6 +146,7 @@ async fn main() -> Result<()> {
                 ])
                 .args(args)
                 .env("CODEX_MESH_CLIENT_TOKEN", token.trim())
+                .env("CODEX_MESH_ROUTER", "1")
                 .env(
                     "NO_PROXY",
                     bridge::loopback_no_proxy(existing_no_proxy.as_deref()),
@@ -173,6 +188,55 @@ async fn main() -> Result<()> {
                 .await?;
             println!("{}", serde_json::to_string_pretty(&response)?);
             anyhow::ensure!(response.get("error").is_none(), "Hub rejected RPC");
+            Ok(())
+        }
+        Command::Artifact {
+            hub,
+            token_file,
+            node: target,
+            name,
+            output,
+        } => {
+            use base64::Engine as _;
+            use sha2::{Digest as _, Sha256};
+            use std::io::Write as _;
+            node::validate_url(&hub)?;
+            node::validate_private_file(&token_file)?;
+            let token = std::fs::read_to_string(token_file)?;
+            let response:Value=reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(30)).build()?
+                .post(format!("{}/v1/rpc",hub.trim_end_matches('/'))).bearer_auth(token.trim())
+                .json(&serde_json::json!({"id":1,"method":"mesh.artifact_get","params":{"node_id":target,"name":name}}))
+                .send().await?.error_for_status()?.json().await?;
+            if let Some(error) = response.get("error") {
+                anyhow::bail!(
+                    "artifact request rejected: {}",
+                    error["message"].as_str().unwrap_or("unknown error")
+                );
+            }
+            let result = &response["result"];
+            let encoded = result["data_base64"]
+                .as_str()
+                .context("artifact payload missing")?;
+            anyhow::ensure!(
+                encoded.len() <= 175_000 && result["name"] == name,
+                "invalid artifact response"
+            );
+            let data = base64::engine::general_purpose::STANDARD.decode(encoded)?;
+            anyhow::ensure!(
+                data.len() <= 128 * 1024
+                    && result["size_bytes"].as_u64() == Some(data.len() as u64)
+                    && result["sha256"] == format!("{:x}", Sha256::digest(&data)),
+                "artifact integrity verification failed"
+            );
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options.open(&output)?.write_all(&data)?;
+            println!("Downloaded {} bytes to {}", data.len(), output.display());
             Ok(())
         }
     }

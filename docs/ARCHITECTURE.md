@@ -1,6 +1,6 @@
 # Architecture
 
-Status: implementation in progress; this document describes the intended contract.
+Status: runnable tested core MVP; remaining requirements are tracked in REQUIREMENTS_AUDIT.md.
 
 Codex Mesh adds a Rust transport and persistence layer around the official Codex
 App Server. Native Codex owns thread IDs, histories, task names, models, approvals
@@ -20,11 +20,13 @@ back to the owning client. Events retain native thread IDs. Execution and file
 operations stay on the destination. Host-prefixed display paths must never become
 execution paths. Global command-center integration is an explicit acceptance gate.
 
-Dynamic tools are injected at native thread creation. Tool callbacks provide
-threadId from the trusted App Server channel. Neither model arguments nor client
-supplied sender IDs establish identity. Existing threads need a verified upstream
-tool attachment mechanism; absence of one is a documented limitation, not a reason
-to replace their IDs or permissions.
+New Mesh threads receive native dynamic tools at creation. Existing loaded
+threads can opt into the pinned additive Mesh namespace through
+`thread/mesh/join`; the original native actor, ID, history and permissions remain
+in place. Tool callbacks provide threadId from the trusted App Server channel.
+Neither model arguments nor client-supplied sender IDs establish identity.
+Independent running servers require explicit endpoint ownership; they cannot be
+arbitrarily taken over. See UPSTREAM_ANALYSIS.md for the verified attachment scope.
 
 Membership, transport connectivity and native task state are independent. Hub
 receipt, Node receipt and Agent processing are distinct delivery stages. SQLite

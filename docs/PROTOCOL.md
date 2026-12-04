@@ -33,6 +33,12 @@ authentication. Example structure uses placeholders, not usable credentials:
 absent, the credential has the MVP operations permitted to its role. Node role
 cannot invoke operator-only raw native control or pretend to be a different Node.
 Operator role cannot send messages under an arbitrary Agent's identity.
+For native `mesh/control`, the client needs `mesh.native` plus the matching
+Mesh operation grant (`mesh_send_message` maps to `mesh.send_message`,
+`mesh_create_agent` to `mesh.create_agent`, and reads to their dotted methods).
+`mesh_join` maps to `mesh.join_agent`; `mesh_leave` to `mesh.leave`. Remote diff
+is a read-only native operation covered by `mesh.native`. Unknown operations
+are rejected before forwarding or claiming a controller.
 
 Requests have `{ "id": ..., "method": "mesh.*", "params": {...} }`.
 Responses have the same `id` and either `result` or
@@ -112,14 +118,32 @@ untracked saved thread must first be explicitly restored through its known ownin
 server, then joined; a readable history file or UUID is insufficient ownership
 evidence. Attachment/drop does not stop the external server.
 
-This supports explicit loaded-session metadata joining without copying histories
-or inventing IDs. It does **not** yet add Mesh tools or a Mesh wake policy to an
-arbitrary original session, subscribe every existing runtime automatically, or
-offer a general cross-process ownership migration protocol. Original developer
-instructions and permissions are not replaced during import. Models in sessions
-without the required tools/policy cannot be treated as fully integrated Mesh
-Agents merely because their metadata is discoverable. The default user daemon
-and development session are never attached implicitly.
+Loaded-session metadata joining does not copy histories or invent IDs. The pinned
+native extension additionally supports explicit existing-session tools: run the
+owning patched App Server with `--mesh-tools`, and set
+`enable_existing_session_tools: true` on the attaching Node. The backend advertises
+`existing_session_mesh_tools` only under that host opt-in. The Node then calls
+the experimental `thread/mesh/join {threadId}` on the same loaded actor. This RPC
+takes no arbitrary tools, instructions or permission overrides. First attachment
+requires an idle thread; an already attached catalog can rebind its owner while
+the original turn is pending without replaying the turn.
+
+The backend merges its fixed `mesh` namespace into the existing dynamic tool
+catalog and appends only the fixed Mesh collaboration policy as retained host
+context. Original tools, prior history, original developer instructions, native
+ID/name/cwd and approval/sandbox settings stay intact. One native connection owns
+reserved Mesh callbacks for that thread; another connection cannot answer or claim
+them concurrently. On owner disconnect, a later explicit same-thread rebind
+receives pending Mesh callbacks while non-Mesh callbacks keep their native routing.
+Model tool identification still comes from native callback `threadId`.
+
+Existing tools are an explicit opt-in; metadata-only joins remain available on
+stock servers. Saved sessions must still be restored by their known owning native
+server before first join. Pinned local storage also uses native writer locks within
+the same Codex home; tests verify that a second process refuses to resume an active
+writer and that later same-ID restore succeeds after the real owner closes. This
+does not prove compatibility with arbitrary versions, different Codex homes or
+foreign storage. No default daemon or development session is attached implicitly.
 
 ## Durable messages
 
@@ -128,9 +152,9 @@ and development session are never attached implicitly.
 `content`, `message_type`, `delivery_mode`, `ttl_seconds`, and `delegation_depth`.
 The Hub derives `sender_session_id`; an inconsistent explicit override is rejected.
 Supported message types are `message`, `request`, `reply`, `result`, `progress`,
-and `error`. The wire accepts `notify`, `enqueue`, `steer`; current model tools
-expose `notify` and `enqueue`. The Node deliberately does not automatically steer
-an active turn because a provenance-preserving peer steer path is not implemented.
+and `error`. The wire and model tools accept `notify` and `enqueue`. `steer` is
+reserved and rejected until the native protocol can accept attributed peer input
+for one exact active turn without changing its approval state.
 
 The persisted envelope contains ID, correlation, sender, recipient, type,
 reply target, content, delivery mode, depth and Hub-created `created_at` and

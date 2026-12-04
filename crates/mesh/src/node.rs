@@ -26,6 +26,11 @@ pub struct NodeConfig {
     pub app_server_endpoint: Option<String>,
     #[serde(default)]
     pub app_server_token_file: Option<PathBuf>,
+    #[serde(default)]
+    pub enable_existing_session_tools: bool,
+    /// Explicit directory containing only operator-published small artifacts.
+    #[serde(default)]
+    pub artifact_export_dir: Option<PathBuf>,
     pub allowed_directories: Vec<PathBuf>,
     #[serde(default = "default_max_agents")]
     pub max_agents: usize,
@@ -33,6 +38,10 @@ pub struct NodeConfig {
     pub auto_wake: bool,
     #[serde(default = "default_max_wakes")]
     pub max_auto_wakes: usize,
+    #[serde(default)]
+    pub capability_tags: Vec<String>,
+    #[serde(default = "default_max_turns")]
+    pub max_concurrent_turns: usize,
 }
 
 fn default_codex() -> String {
@@ -49,6 +58,9 @@ fn default_max_agents() -> usize {
     16
 }
 fn default_max_wakes() -> usize {
+    4
+}
+fn default_max_turns() -> usize {
     4
 }
 
@@ -308,9 +320,19 @@ struct Node {
     thread_gates: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     wake_signal: tokio::sync::Notify,
     hub_clock: Mutex<(i64, std::time::Instant)>,
+    capabilities: Value,
+    turn_admission: tokio::sync::Mutex<()>,
 }
 
 impl Node {
+    async fn admit_turn(&self, id: &str) -> Result<()> {
+        let busy = self.busy.lock().await;
+        ensure!(
+            busy.contains(id) || busy.len() < self.config.max_concurrent_turns,
+            "Node concurrent model-turn capacity reached; request must wait"
+        );
+        Ok(())
+    }
     fn mark_mesh_policy(&self, id: &str) -> Result<()> {
         let db = self.db.lock().unwrap();
         let stored: String = db.query_row(
@@ -473,6 +495,58 @@ impl Node {
             .unwrap_or(false))
     }
 
+    fn visible(&self, id: &str) -> bool {
+        self.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT agent FROM sessions WHERE session_id=?1",
+                [id],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .is_some_and(|agent| {
+                matches!(
+                    agent["membership_status"].as_str(),
+                    Some("joined" | "archived")
+                )
+            })
+    }
+
+    async fn archive_membership(&self, id: &str, archived: bool) -> Result<()> {
+        let agent = {
+            let db = self.db.lock().unwrap();
+            let stored: Option<String> = db
+                .query_row(
+                    "SELECT agent FROM sessions WHERE session_id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(stored) = stored else {
+                return Ok(());
+            };
+            let mut agent: Value = serde_json::from_str(&stored)?;
+            if !matches!(
+                agent["membership_status"].as_str(),
+                Some("joined" | "archived")
+            ) {
+                return Ok(());
+            }
+            agent["membership_status"] = json!(if archived { "archived" } else { "joined" });
+            agent["native_archived"] = json!(archived);
+            agent["updated_at"] = json!(now());
+            db.execute(
+                "UPDATE sessions SET joined=?2,agent=?3 WHERE session_id=?1",
+                params![id, !archived, agent.to_string()],
+            )?;
+            agent
+        };
+        self.publish(agent).await?;
+        Ok(())
+    }
+
     fn remember(&self, thread: &Value, response: &Value, joined: bool) -> Result<Value> {
         let id = thread["id"]
             .as_str()
@@ -526,14 +600,21 @@ impl Node {
         agent["task_status"] = json!(task_status(&thread["status"]));
         agent["updated_at"] = json!(now());
         agent["last_seen_at"] = json!(now());
-        agent["membership_status"] = json!(if joined { "joined" } else { "inactive" });
+        if joined {
+            agent["membership_status"] = json!("joined");
+        } else if !matches!(
+            agent["membership_status"].as_str(),
+            Some("left" | "archived")
+        ) {
+            agent["membership_status"] = json!("inactive");
+        }
         self.db.lock().unwrap().execute("INSERT INTO sessions(session_id,agent,joined) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO UPDATE SET agent=excluded.agent, joined=excluded.joined", params![id, agent.to_string(), joined])?;
         Ok(agent)
     }
 
     fn agents(&self) -> Result<Vec<Value>> {
         let db = self.db.lock().unwrap();
-        let mut q = db.prepare("SELECT agent FROM sessions WHERE joined=1")?;
+        let mut q = db.prepare("SELECT agent FROM sessions WHERE joined=1 OR json_extract(agent,'$.membership_status') IN ('archived','left')")?;
         let values = q
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -632,7 +713,7 @@ impl Node {
         )
     }
 
-    async fn native(&self, req: Value) -> Result<Value> {
+    async fn native(&self, req: Value, enroll_new: bool) -> Result<Value> {
         if req.get("method").is_none() {
             let id = req.get("id").context("native response missing ID")?.clone();
             let key = id.to_string();
@@ -726,13 +807,16 @@ impl Node {
                 append_mesh_policy(&mut p);
             }
             let result = self.app.call(method, p).await?;
-            self.remember(&result["thread"], &result, false)?;
+            let agent = self.remember(&result["thread"], &result, enroll_new)?;
             if method == "thread/start" {
                 self.mark_mesh_policy(
                     result["thread"]["id"]
                         .as_str()
                         .context("native ID missing")?,
                 )?;
+            }
+            if enroll_new {
+                self.publish(agent).await?;
             }
             return Ok(result);
         }
@@ -757,8 +841,22 @@ impl Node {
             None => None,
         };
         let configuration = p.clone();
+        let _admission = if method == "turn/start" {
+            Some(self.turn_admission.lock().await)
+        } else {
+            None
+        };
+        if method == "turn/start"
+            && let Some(id) = thread_id.as_deref()
+        {
+            self.admit_turn(id).await?;
+        }
         let result = self.app.call(method, p).await?;
         if let Some(id) = thread_id.as_deref() {
+            if matches!(method, "thread/archive" | "thread/unarchive") {
+                self.archive_membership(id, method == "thread/archive")
+                    .await?;
+            }
             if matches!(method, "turn/start" | "turn/steer") {
                 self.busy.lock().await.insert(id.into());
                 let status = if self.pending_approval(id).await {
@@ -795,7 +893,64 @@ impl Node {
 
     async fn dispatch(&self, method: &str, p: Value) -> Result<Value> {
         match method {
-            "node.native" => self.native(p["request"].clone()).await,
+            "node.artifact_get" => {
+                let root = self
+                    .config
+                    .artifact_export_dir
+                    .as_ref()
+                    .context("artifact exports are disabled on this Node")?;
+                crate::artifacts::read(
+                    root,
+                    p["name"].as_str().context("artifact name is required")?,
+                )
+            }
+            "node.mesh_control" => {
+                let id = p["threadId"]
+                    .as_str()
+                    .context("native Mesh control requires threadId")?;
+                ensure!(
+                    self.owned(id)?,
+                    "native Mesh control must use a Node-owned real thread"
+                );
+                let operation = p["operation"].as_str().context("Mesh operation missing")?;
+                if operation == "mesh_get_diff" {
+                    let thread = self
+                        .app
+                        .call("thread/read", json!({"threadId":id,"includeTurns":false}))
+                        .await?;
+                    let cwd = self.directory(
+                        thread["thread"]["cwd"]
+                            .as_str()
+                            .context("native cwd unavailable")?,
+                    )?;
+                    let result = self.app.call("gitDiffToRemote", json!({"cwd":cwd})).await?;
+                    return Ok(json!({"result":result}));
+                }
+                let allowed = [
+                    "mesh_join",
+                    "mesh_leave",
+                    "mesh_whoami",
+                    "mesh_list_nodes",
+                    "mesh_list_agents",
+                    "mesh_get_messages",
+                    "mesh_send_message",
+                    "mesh_create_agent",
+                    "mesh_get_status",
+                ];
+                ensure!(
+                    allowed.contains(&operation),
+                    "Mesh operation unavailable to native command"
+                );
+                let result=Box::pin(self.tool(json!({"threadId":id,"turnId":null,"tool":operation,"arguments":p.get("arguments").cloned().unwrap_or(json!({}))}))).await?;
+                Ok(json!({"result":result}))
+            }
+            "node.native" => {
+                self.native(
+                    p["request"].clone(),
+                    p["enroll_new"].as_bool().unwrap_or(false),
+                )
+                .await
+            }
             "node.join" => {
                 let id = p["session_id"].as_str().context("missing session_id")?;
                 if !self.owned(id)? {
@@ -826,7 +981,33 @@ impl Node {
                     .app
                     .call("thread/resume", json!({"threadId":id,"excludeTurns":true}))
                     .await?;
-                let agent = self.remember(&subscribed["thread"], &subscribed, true)?;
+                self.remember(&subscribed["thread"], &subscribed, true)?;
+                if self.app.initialization()["meshCapabilities"]
+                    .as_array()
+                    .is_some_and(|caps| caps.iter().any(|cap| cap == "existing_session_mesh_tools"))
+                {
+                    self.app
+                        .call("thread/mesh/join", json!({"threadId":id}))
+                        .await?;
+                    self.mark_mesh_policy(id)?;
+                    let db = self.db.lock().unwrap();
+                    let stored: String = db.query_row(
+                        "SELECT agent FROM sessions WHERE session_id=?1",
+                        [id],
+                        |r| r.get(0),
+                    )?;
+                    let mut agent: Value = serde_json::from_str(&stored)?;
+                    agent["mesh_tools_namespace"] = json!("mesh");
+                    db.execute(
+                        "UPDATE sessions SET agent=?2 WHERE session_id=?1",
+                        params![id, agent.to_string()],
+                    )?;
+                }
+                let agent: Value = serde_json::from_str(&self.db.lock().unwrap().query_row(
+                    "SELECT agent FROM sessions WHERE session_id=?1",
+                    [id],
+                    |r| r.get::<_, String>(0),
+                )?)?;
                 self.publish(agent.clone()).await?;
                 Ok(json!({"session_id":id,"agent":agent}))
             }
@@ -860,7 +1041,7 @@ impl Node {
                     .app
                     .call("thread/read", json!({"threadId":id,"includeTurns":false}))
                     .await?;
-                let agent = self.remember(&result["thread"], &result, true)?;
+                let agent = self.remember(&result["thread"], &result, self.joined(id)?)?;
                 self.publish(agent.clone()).await?;
                 Ok(json!({"session_id":id,"agent":agent}))
             }
@@ -1012,6 +1193,13 @@ impl Node {
             self.peer_output_supported(),
             "native backend does not support correlated peer tool output; message stays queued"
         );
+        let _admission = self.turn_admission.lock().await;
+        self.admit_turn(id).await?;
+        if let Some(message_id) = message["message_id"].as_str() {
+            // A definite capacity rejection leaves the inbox queued. Once
+            // injection starts, journal before either native mutation.
+            self.db.lock().unwrap().execute("UPDATE deliveries SET status='dispatching',wake_counted=1 WHERE message_id=?1 AND status='received'",[message_id])?;
+        }
         let call_id = format!(
             "mesh_{:x}",
             Sha256::digest(format!("{id}:{}", message["message_id"]))
@@ -1213,8 +1401,6 @@ impl Node {
             if !self.prepare_idle(session).await? {
                 return Ok(());
             }
-            // Commit before the request. A crash/timeout here is deliberately not replayed.
-            self.db.lock().unwrap().execute("UPDATE deliveries SET status='dispatching',wake_counted=1 WHERE message_id=?1 AND status='received'",[&id])?;
             match self.message_turn_locked(session, message).await {
                 Ok(result) => {
                     let turn = result["turn"]["id"].as_str().context(
@@ -1423,6 +1609,17 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         config.max_auto_wakes <= 100,
         "max_auto_wakes must be at most100"
     );
+    ensure!(
+        (1..=64).contains(&config.max_concurrent_turns),
+        "max_concurrent_turns must be1..64"
+    );
+    ensure!(
+        config.capability_tags.len() <= 32
+            && config.capability_tags.iter().all(|tag| !tag.is_empty()
+                && tag.len() <= 128
+                && !tag.chars().any(char::is_control)),
+        "capability tags exceed size bounds"
+    );
     config.allowed_directories = config
         .allowed_directories
         .iter()
@@ -1477,8 +1674,21 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         Some(endpoint) => {
             AppServer::connect(endpoint, config.app_server_token_file.as_deref()).await?
         }
+        None if config.enable_existing_session_tools => {
+            AppServer::spawn_with_mesh_tools(&config.codex, config.enable_existing_session_tools)
+                .await?
+        }
         None => AppServer::spawn(&config.codex).await?,
     };
+    let capabilities = crate::capabilities::discover(
+        &app,
+        &config.codex,
+        &config.capability_tags,
+        &config.allowed_directories,
+        config.max_agents,
+        config.max_concurrent_turns,
+    )
+    .await;
     let node = Arc::new(Node {
         config,
         app,
@@ -1490,6 +1700,8 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         thread_gates: Default::default(),
         wake_signal: Default::default(),
         hub_clock: Mutex::new((now(), std::time::Instant::now())),
+        capabilities,
+        turn_admission: Default::default(),
     });
     tokio::spawn(node.clone().wake_worker());
     let requests_node = node.clone();
@@ -1501,7 +1713,7 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
                 if request["method"] == "item/tool/call" {
                     let tool = request["params"]["tool"].as_str().unwrap_or("");
                     let namespace = &request["params"]["namespace"];
-                    if !namespace.is_null()
+                    if (!namespace.is_null() && namespace != "mesh")
                         || !matches!(
                             tool,
                             "mesh_join"
@@ -1536,6 +1748,11 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
                         .as_str()
                         .unwrap_or("")
                         .to_string();
+                    if !node.joined(&thread).unwrap_or(false) {
+                        // Other frontends own approvals for unjoined sessions on
+                        // shared runtimes. Never publish or race their responses.
+                        return;
+                    }
                     if request["method"]
                         .as_str()
                         .is_some_and(|method| method.starts_with("account/"))
@@ -1604,6 +1821,11 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
                     .update_task(id, task_status(&event["params"]["status"]), None)
                     .await;
             }
+            if matches!(method, "thread/archived" | "thread/unarchived") {
+                let _ = event_node
+                    .archive_membership(id, method == "thread/archived")
+                    .await;
+            }
             if method == "thread/name/updated"
                 && event_node.owned(id).unwrap_or(false)
                 && let Ok(read) = event_node
@@ -1618,9 +1840,13 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
                     let _ = event_node.publish(agent).await;
                 }
             }
-            let _ = event_node
-                .notify("mesh.node_event", json!({"event":event}))
-                .await;
+            if (crate::native_thread::event_thread(&event).is_some_and(|id| event_node.visible(id)))
+                || crate::native_thread::public_node_event(&event)
+            {
+                let _ = event_node
+                    .notify("mesh.node_event", json!({"event":event}))
+                    .await;
+            }
         }
     });
     let mut delay = 1;
@@ -1749,9 +1975,15 @@ async fn connection(node: Arc<Node>) -> Result<()> {
         reader_peer.pending.lock().unwrap().clear();
         Ok::<_, anyhow::Error>(())
     });
+    let mut capabilities = node.capabilities.clone();
+    capabilities["memory"] = crate::capabilities::memory();
+    capabilities["automatic_peer_wake"] =
+        json!(node.config.auto_wake && node.peer_output_supported());
+    capabilities["external_shared_backend"] = json!(node.config.app_server_endpoint.is_some());
+    capabilities["artifact_exports"] = json!(node.config.artifact_export_dir.is_some());
     let hello=peer.call("mesh.hello",json!({"protocol_version":1,"node_name":node.config.node_name,
         "hostname":std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim(),"home_dir":std::env::var("HOME").unwrap_or_default(),
-        "capabilities":{"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"cpus":std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),"allowed_directories":node.config.allowed_directories,"max_agents":node.config.max_agents,"native_app_server":true,"native_mesh_capabilities":node.app.initialization()["meshCapabilities"],"automatic_peer_wake":node.config.auto_wake && node.peer_output_supported(),"external_shared_backend":node.config.app_server_endpoint.is_some()}})).await;
+        "capabilities":capabilities})).await;
     if let Err(err) = &hello {
         reader.abort();
         writer.abort();
@@ -1762,6 +1994,24 @@ async fn connection(node: Arc<Node>) -> Result<()> {
     node.synchronize_hub_clock(&hello?);
     let setup = async {
         for agent in node.agents()? {
+            if agent["membership_status"] == "joined"
+                && agent["mesh_tools_namespace"] == "mesh"
+                && node.app.initialization()["meshCapabilities"]
+                    .as_array()
+                    .is_some_and(|caps| caps.iter().any(|cap| cap == "existing_session_mesh_tools"))
+            {
+                let id = agent["session_id"]
+                    .as_str()
+                    .context("native session ID missing")?;
+                // Reclaim the reserved tool route on the same actor after an
+                // external client reconnect; native writer locks fence restores.
+                node.app
+                    .call("thread/resume", json!({"threadId":id,"excludeTurns":true}))
+                    .await?;
+                node.app
+                    .call("thread/mesh/join", json!({"threadId":id}))
+                    .await?;
+            }
             node.publish(agent).await?;
         }
         node.replay_approvals(None).await?;
@@ -1786,7 +2036,12 @@ async fn connection(node: Arc<Node>) -> Result<()> {
                 !heartbeat_node.app.is_closed(),
                 "project-owned App Server exited"
             );
-            let response = heartbeat_peer.call("mesh.heartbeat", json!({})).await?;
+            let response = heartbeat_peer
+                .call(
+                    "mesh.heartbeat",
+                    json!({"memory":crate::capabilities::memory()}),
+                )
+                .await?;
             heartbeat_node.synchronize_hub_clock(&response);
         }
         #[allow(unreachable_code)]
@@ -1848,10 +2103,14 @@ mod tests {
             codex: "codex".into(),
             app_server_endpoint: None,
             app_server_token_file: None,
+            enable_existing_session_tools: false,
+            artifact_export_dir: None,
             allowed_directories: vec![root.join("allowed")],
             max_agents: 16,
             auto_wake: false,
             max_auto_wakes: 4,
+            capability_tags: vec![],
+            max_concurrent_turns: 4,
         };
         (root, config)
     }

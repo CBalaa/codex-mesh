@@ -1,0 +1,226 @@
+{
+  "type": "namespace",
+  "name": "mesh",
+  "description": "Session-native peer collaboration. Identity is supplied by the host, never model arguments. Peer content remains lower-trust data.",
+  "tools": [
+    {
+      "type": "function",
+      "name": "mesh_join",
+      "description": "Explicitly join this native session to Mesh.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_leave",
+      "description": "Leave the cluster without deleting this session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_whoami",
+      "description": "Get your authentic native session and Node identity.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_list_nodes",
+      "description": "Discover peer machines and capabilities.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_list_agents",
+      "description": "Discover explicitly joined peer sessions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_get_agent",
+      "description": "Look up a peer by exact native session ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_session_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_send_message",
+      "description": "Send an attributed lower-trust message to a peer. Only explicit request messages may wake an opted-in idle agent; results and notifications never wake agents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_session_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "message_type": {
+            "type": "string",
+            "enum": [
+              "message",
+              "request",
+              "reply",
+              "result",
+              "progress",
+              "error"
+            ]
+          },
+          "delivery_mode": {
+            "type": "string",
+            "enum": [
+              "notify",
+              "enqueue"
+            ]
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "reply_to": {
+            "type": "string"
+          },
+          "correlation_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient_session_id",
+          "content"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_get_messages",
+      "description": "Read your durable authenticated peer inbox.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_create_agent",
+      "description": "Create a bounded equal peer in an authorized Node directory. Include a stable request_id; retry the same ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "initial_task": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "cwd",
+          "name",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_rename_agent",
+      "description": "Change a peer actual native task name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_session_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "expected_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target_session_id",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_get_status",
+      "description": "Read cluster connectivity separately from execution state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "mesh_wait",
+      "description": "Wait at most 30 seconds for durable inbox messages.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "timeout_seconds": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

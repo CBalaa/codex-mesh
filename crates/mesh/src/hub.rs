@@ -474,7 +474,10 @@ impl Hub {
             bail!("invalid message_type");
         }
         let mode = p["delivery_mode"].as_str().unwrap_or("enqueue");
-        if !matches!(mode, "notify" | "enqueue" | "steer") {
+        if mode == "steer" {
+            bail!("active-turn peer steering is unavailable; use notify or enqueue");
+        }
+        if !matches!(mode, "notify" | "enqueue") {
             bail!("invalid delivery_mode");
         }
         let ttl = p["ttl_seconds"].as_u64().unwrap_or(3600);
@@ -594,6 +597,9 @@ impl Hub {
                         "UPDATE nodes SET last_seen=?1,online=1 WHERE node_id=?2",
                         params![now(), node],
                     )?;
+                if p["memory"].is_object() {
+                    self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE nodes SET metadata=json_set(metadata,'$.memory',json(?1)) WHERE node_id=?2",params![p["memory"].to_string(),node])?;
+                }
                 Ok(json!({"time":now()}))
             }
             "mesh.upsert_agent" => self.upsert_agent(actor, &p),
@@ -642,6 +648,13 @@ impl Hub {
             "mesh.get_status" => Ok(
                 json!({"protocol_version":1,"nodes":self.nodes_value()?,"agent_count":self.agents_value()?.len()}),
             ),
+            "mesh.artifact_get" => {
+                actor.client()?;
+                let destination = self.resolve_node(required(&p, "node_id")?)?;
+                let name = required(&p, "name")?;
+                self.node_call(&destination, "node.artifact_get", json!({"name":name}))
+                    .await
+            }
             "mesh.send_message" => {
                 let result = self.send_message(actor, &p)?;
                 // Durable insertion precedes delivery. Retry worker reconciles any failed send.
@@ -733,6 +746,7 @@ impl Hub {
                     self.resolve_node(required(&p, "node_id")?)?
                 };
                 let request = p.get("request").context("native request required")?;
+                authorize_routed_native_request(actor, request)?;
                 {
                     let mut controllers = self
                         .native_controllers
@@ -755,6 +769,14 @@ impl Hub {
                         .await;
                 }
                 let method = required(request, "method")?;
+                if method == "mesh/control" {
+                    let params = request
+                        .get("params")
+                        .context("Mesh control params required")?;
+                    return self
+                        .node_call(&node, "node.mesh_control", params.clone())
+                        .await;
+                }
                 // No arbitrary command runner, deletion, configuration/credential writes or permission mutations via Hub.
                 if !(method.starts_with("thread/")
                     || method.starts_with("turn/")
@@ -786,29 +808,30 @@ impl Hub {
                 {
                     bail!("native method not allowed by router: {method}");
                 }
-                self.node_call(&node, "node.native", json!({"request":request}))
-                    .await
+                self.node_call(
+                    &node,
+                    "node.native",
+                    json!({"request":request,"enroll_new":actor.controller.is_some()}),
+                )
+                .await
             }
             "mesh.node_event" => {
                 let node = actor.node_id()?;
                 let event = p.get("event").context("native event required")?;
-                if let Some(thread) = event.pointer("/params/threadId").and_then(Value::as_str) {
-                    // Project-owned threads created through the native controller can be
-                    // unjoined. The Node enforces its local provenance; a registered ID
-                    // still cannot emit events through a different Node's connection.
-                    let owner: Option<String> = self
-                        .db
-                        .lock()
-                        .map_err(|_| anyhow!("database lock"))?
-                        .query_row(
-                            "SELECT node_id FROM agents WHERE session_id=?1",
-                            [thread],
-                            |r| r.get(0),
+                if let Some(thread) = crate::native_thread::event_thread(event) {
+                    let agent = self.resolve_agent(thread)?;
+                    if agent["node_id"] != node
+                        || !matches!(
+                            agent["membership_status"].as_str(),
+                            Some("joined" | "archived")
                         )
-                        .optional()?;
-                    if owner.as_deref().is_some_and(|owner| owner != node) {
-                        bail!("native event thread is owned by another Node");
+                    {
+                        bail!(
+                            "native event thread is not an explicitly enrolled member of this Node"
+                        );
                     }
+                } else if !crate::native_thread::public_node_event(event) {
+                    bail!("unscoped native event cannot be broadcast to the cluster");
                 }
                 let _ = self.events.send(
                     json!({"method":"mesh.node_event","params":{"node_id":node,"event":event}}),
@@ -905,6 +928,38 @@ fn required<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .with_context(|| format!("{key} must be a nonempty string"))
+}
+
+/// Map native Mesh slash/tool operations onto the top-level method grant that
+/// protects the same capability for an operator credential.
+fn authorize_mesh_control(actor: &Actor, operation: &str) -> Result<()> {
+    let grant = match operation {
+        "mesh_join" => "mesh.join_agent",
+        "mesh_leave" => "mesh.leave",
+        "mesh_whoami" => "mesh.whoami",
+        "mesh_list_nodes" => "mesh.list_nodes",
+        "mesh_list_agents" => "mesh.list_agents",
+        "mesh_get_messages" => "mesh.get_messages",
+        "mesh_send_message" => "mesh.send_message",
+        "mesh_create_agent" => "mesh.create_agent",
+        "mesh_get_status" => "mesh.get_status",
+        "mesh_get_diff" => "mesh.native",
+        _ => bail!("Mesh control operation unavailable to native command"),
+    };
+    if !actor.allows(grant) {
+        bail!("operation not granted by credential ACL: {grant}");
+    }
+    Ok(())
+}
+
+fn authorize_routed_native_request(actor: &Actor, request: &Value) -> Result<()> {
+    if request["method"] == "mesh/control" {
+        let params = request
+            .get("params")
+            .context("Mesh control params required")?;
+        authorize_mesh_control(actor, required(params, "operation")?)?;
+    }
+    Ok(())
 }
 
 async fn rpc(
@@ -1004,7 +1059,13 @@ impl Hub {
         let mut entries = self
             .agents_value()?
             .into_iter()
-            .filter(|a| a["membership_status"] == "joined")
+            .filter(|a| {
+                if p["archived"].as_bool().unwrap_or(false) {
+                    a["membership_status"] == "archived"
+                } else {
+                    a["membership_status"] == "joined"
+                }
+            })
             .filter_map(|agent| {
                 let mut thread = agent.get("native_thread")?.clone();
                 decorate_thread(&mut thread, &agent, local_node);
@@ -1275,6 +1336,9 @@ async fn native_connection(
             let response: Result<Value> = async {
                 let method = request["method"].as_str().unwrap_or("").to_string();
                 if global && method == "thread/list" {return hub.global_threads(&request["params"],&viewer_node);}
+                if global && method == "thread/start" {
+                    bail!("global thread creation requires an explicit destination Node; use /spawn or the selected local view");
+                }
                 let mut destination = active_node.lock().await.clone();
                 if method.is_empty() {
                     let id = request["id"].as_str().context("unknown native response ID")?;
@@ -1290,6 +1354,11 @@ async fn native_connection(
                 let response = hub.answer(&actor,json!({"id":frontend_id,"method":"mesh.native","params":{"node_id":destination,"request":request}})).await;
                 if let Some(error) = response.get("error") {bail!("{}",error["message"].as_str().unwrap_or("native request rejected"));}
                 let mut result = response.get("result").cloned().unwrap_or(Value::Null);
+                if method=="initialize" {
+                    if !result["meshCapabilities"].is_array(){result["meshCapabilities"]=json!([]);}
+                    let capabilities=result["meshCapabilities"].as_array_mut().expect("array set");
+                    if !capabilities.iter().any(|cap|cap=="mesh_router"){capabilities.push(json!("mesh_router"));}
+                }
                 if let Some(thread) = result.get_mut("thread")
                     && let Some(id) = thread["id"].as_str()
                     && let Ok(agent) = hub.resolve_agent(id)
@@ -1634,6 +1703,79 @@ mod tests {
         assert!(hub.send_message(&a,&json!({"session_id":first,"sender_session_id":second,"recipient_session_id":second,"content":"spoof"})).is_err());
     }
     #[test]
+    fn native_mesh_control_enforces_the_underlying_operation_acl() {
+        let limited = Actor {
+            credential: Credential {
+                token_sha256: "c".repeat(64),
+                role: "client".into(),
+                node_id: None,
+                name: "native-only".into(),
+                operations: Some(vec!["mesh.native".into()]),
+            },
+            generation: None,
+            controller: None,
+        };
+
+        assert!(limited.allows("mesh.native"));
+        assert!(authorize_mesh_control(&limited, "mesh_get_diff").is_ok());
+        for operation in [
+            "mesh_list_nodes",
+            "mesh_list_agents",
+            "mesh_send_message",
+            "mesh_create_agent",
+            "mesh_get_messages",
+        ] {
+            assert!(
+                authorize_mesh_control(&limited, operation).is_err(),
+                "{operation} must require its own operation grant"
+            );
+        }
+
+        let peer_ops = Actor {
+            credential: Credential {
+                operations: Some(vec!["mesh.send_message".into(), "mesh.create_agent".into()]),
+                ..limited.credential.clone()
+            },
+            ..limited.clone()
+        };
+        assert!(authorize_mesh_control(&peer_ops, "mesh_send_message").is_ok());
+        assert!(authorize_mesh_control(&peer_ops, "mesh_create_agent").is_ok());
+        assert!(authorize_mesh_control(&peer_ops, "mesh_list_nodes").is_err());
+        assert!(authorize_mesh_control(&peer_ops, "mesh_rename_agent").is_err());
+    }
+    #[tokio::test]
+    async fn native_only_client_cannot_forward_peer_control_operations() {
+        let (hub, node, _) = fixture();
+        let actor = Actor {
+            credential: Credential {
+                token_sha256: "c".repeat(64),
+                role: "client".into(),
+                node_id: None,
+                name: "native-only".into(),
+                operations: Some(vec!["mesh.native".into()]),
+            },
+            generation: None,
+            controller: Some("restricted-controller".into()),
+        };
+        for operation in ["mesh_send_message", "mesh_create_agent", "mesh_list_nodes"] {
+            let error = hub
+                .dispatch(
+                    &actor,
+                    "mesh.native",
+                    json!({"node_id":node.node_id().unwrap(),"request":{
+                        "method":"mesh/control","params":{
+                            "threadId":"test-thread","operation":operation,"arguments":{}
+                        }
+                    }}),
+                )
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("credential ACL"), "{error}");
+            assert!(hub.native_controllers.lock().unwrap().is_empty());
+            assert!(hub.pending.lock().unwrap().is_empty());
+        }
+    }
+    #[test]
     fn messages_are_idempotent_ordered_and_acknowledgments_are_monotonic() {
         let (hub, a, b) = fixture();
         let first = join(&hub, &a);
@@ -1694,6 +1836,7 @@ mod tests {
             json!({"ttl_seconds":86401}),
             json!({"delegation_depth":5}),
             json!({"content":"x".repeat(MAX_CONTENT+1)}),
+            json!({"delivery_mode":"steer"}),
         ] {
             let mut p = json!({"session_id":first,"recipient_session_id":second,"content":"hello"});
             p.as_object_mut()

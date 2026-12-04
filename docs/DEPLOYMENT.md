@@ -54,7 +54,8 @@ From `/home/chh/gitprojects/codex-mesh`:
 
 ```sh
 cargo build --release --locked
-./scripts/deploy-test-cluster.py --apply
+./scripts/build-native.sh
+./scripts/deploy-test-cluster.py --apply --native-package artifacts/native/package
 ./scripts/deploy-test-cluster.py --status
 ```
 
@@ -67,7 +68,16 @@ both expected Nodes to appear online in the real authenticated `mesh.list_nodes`
 response before declaring deployment ready.
 
 Use `--binary /absolute/path/to/codex-mesh` to select a different same-architecture
-build. No credentials appear in command arguments or standard output. Generated
+build. Use `--native-package` for the full native runtime, including the matching
+code mode helper and resource files. The standalone patched CLI is insufficient
+where native code mode is enabled: real model tools depend on the helper. The
+packager uses the official version-matched runtime files and records their hashes.
+The optional fully source-built helper depends on upstream V8 artifacts; the
+release asset fetch was unavailable in this test environment. Without the patched
+package, the installed stock CLI can provide native sessions but does not advertise
+the correlated peer input capability and cannot automatically wake on peer requests.
+
+No credentials appear in command arguments or standard output. Generated
 Mesh tokens travel to their destinations over the existing authenticated SSH
 connection; Codex login credentials are never opened or transferred.
 

@@ -4,18 +4,46 @@ Status recorded on **2026-12-04**. This report separates measured native/runtime
 capabilities from full project acceptance. The complete objective remains in
 scope; unverified items below are not passed by inference.
 
+Latest measured cluster runs: **15:05–15:07 UTC**, with earlier model/recovery runs below. The complete native runtime
+package passed the final merged TUI slash/diff PTY checks and a real offline
+enqueue wake/reconnect test in addition to model-to-model communication, remote
+creation/idempotency/follow-up, peer/native renaming, and recovery/security checks.
+Earlier failed runs remain documented below and preserved as evidence.
+
 ## Acceptance status
 
 | Test | Current evidence | Status |
 | --- | --- | --- |
 | A — Node discovery | Real ali Hub and ascend/gpuplct Nodes; authenticated discovery, actual host/home/CPU/allowlist metadata and loopback listener verification | **Passed for initial deployment** |
-| B — Existing Agent join | Loaded/restart restore verified on both versions; real Node-owned enrollment and an isolated saved-original restore/shared-backend Node join preserve ID/history/name/cwd/policies. Unloaded saved IDs are denied until the original frontend restores them; existing-thread Mesh tools remain unattached | Identity/history enrollment verified; tool attachment incomplete |
-| C — Bidirectional Agent tools | Fresh remote recipient auto-wake failed with a real provider HTTP 400 requiring `call_id`; no bidirectional result was simulated | **Failed; protocol correction required** |
-| D — Remote create | Actual operator request creates a gpuplct native thread and repeating the same key returns the same ID. Model-initiated creation and new Agent follow-up communication still need evidence | Partial scope verified |
-| E — Bidirectional rename | Native rename/read and persisted name after restart verified; native `/rename` and cross-Agent rename synchronization not yet recorded | Incomplete |
-| F — Global native command center | Real native WebSocket global list, remote metadata/read/resume, streaming, execution, approvals and interruption passed; actual rendered TUI/Enter interaction still pending | Transport verified; TUI incomplete |
-| G — Disconnect/recovery | Native original-ID restore, Node re-registration and genuine running task surviving WebSocket frontend disconnect/reconnect verified; offline inbox, Hub restart and native Hub-off behavior remain | Partial scope verified |
-| H — Security/native compatibility | Real unauthenticated WS 401, second-controller 409, mapped human approval denial, separate private credentials and loopback listeners verified; full negative/native-off suite remains | Partial scope verified |
+| B — Existing Agent join | Loaded/restart restore verified on both versions; isolated saved-original restore and shared-backend join preserve ID/history/name/cwd/policies. Opted-in native existing-session tool attachment and actual isolated Node/Hub tool calls, messaging and rebind are also verified | Identity/history and original-session tools verified within the documented native ownership scope |
+| C — Bidirectional Agent tools | Actual A/B native callback records, authentic B result envelope, exact same message consumed by A and understood result/nonce; fresh-recipient automatic request turn succeeded with correlated native output | **Passed on complete patched native package** |
+| D — Remote create | Real A model creates gpuplct C twice with same key/ID; C sends an authentic follow-up consumed by A, and native ID/cwd/creator are verified | **Passed** |
+| E — Bidirectional rename | A model's peer rename changes B's native name; native `/rename` persists and syncs to Hub; native API/Mesh renames and restart persistence also verified | **Core bidirectional rename verified** |
+| F — Global native command center | Final deployed-package PTY checks passed local/global views, remote Project groups/details, selection/Enter, `/mesh` reads, `/status`, successful `/send` delivery and `/spawn` creation, rendered fixture `/diff`, and no model turn; earlier real model-turn/rename checks and raw approval/interrupt probes remain separate | **Core TUI and shortcuts verified; wider native feature matrix remains** |
+| G — Disconnect/recovery | Real offline notify survives Hub restart and reconnect without wake; a separate real enqueue sent while B was offline persisted once, woke B after reconnect, completed one native result turn, and did not replay after a second Node restart | **Core recovery verified; ambiguous crash timing remains** |
+| H — Security/native compatibility | Real HTTP/WS 401, controller 409, forged operator sender denial, destination path/create/fs denial, disabled fs mutation, mapped human approval denial and notify dedup/no-wake verified; additional ACL/stress/native UI combinations remain | Measured security boundaries verified; broader matrix incomplete |
+
+## Final Rust workspace and artifact export checks
+
+The latest Rust workspace run passed `cargo fmt --all --check`, Clippy with
+warnings denied, `cargo test --workspace --locked` (**34 passed, 1 ignored**),
+and `cargo build --release --locked`. The ignored test requires a separate
+normal-auth native App Server and is not counted as a pass. The pinned merged
+native source passed its 331 protocol/schema tests (one ignored), 5 focused TUI
+tests, 24 command-center tests and protocol/App Server/TUI Clippy with warnings
+denied. Fresh 70-file patch replay verified the official baseline. Its helper
+still uses the version-matched public official package because the source V8
+binding download was unavailable; file hashes are retained in native package
+provenance.
+
+The deployed Hub/Node test build opted in to artifact export only for dedicated
+private Node directories; defaults remain disabled. Downloaded synthetic test
+fixtures from both Nodes using the real CLI, checked exact bytes/SHA-256/size and
+mode `0600`, rejected traversal and refused to overwrite an existing output.
+The reader rejects symlinked path components/files, non-regular files, permissive
+ownership/modes and oversized or changing files via descriptor-relative opens.
+Evidence is `.mesh/cluster/manifest.json` (`artifact_exports_enabled`) plus the
+command outputs captured during this final turn.
 
 ## Real native App Server probes
 
@@ -94,9 +122,53 @@ Direct gpuplct→public ali TCP 9010 returned connection refused before deployme
 This deployment intentionally keeps that public listener closed. Successful
 SSH-tunneled discovery does not establish direct public-port connectivity.
 
-## Automated checks and current limits
+## Genuine cluster communication, creation and rename acceptance
 
-The genuine cluster acceptance run started at **11:54:26 UTC** and, while still
+The fresh acceptance run at **12:58:00–12:59:59 UTC** exited 0 with all **17**
+recorded checks true. It used the complete isolated native runtime package,
+including `codex-code-mode-host`, and these exact deployed artifact hashes:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Mesh binary | `cb4debe32e14fefc00638b1fc49abf3ecbe25a56df5343227fbf1cb2564624ce` |
+| Native Codex binary | `5f77600b6427fece9b3fd2ebdd5c842a9f37314f115bf9f486b6215d33f116b0` |
+| Complete native runtime package | `466ea99ff1b70a5343f20fa8c88be9800c6b15ca1935f2f0a7cc38835a530fbf` |
+
+The real project-owned native Sessions were:
+
+- A on ascend: `01a24122-0e97-79b2-a129-768f159d2b21`.
+- B on gpuplct: `01a24122-afc4-7fa3-86e0-d2429088d2b7`.
+- C created by A on gpuplct: `01a24123-461d-7b91-93e1-5ac9c17519b8`.
+
+For **Test C**, A used actual model-callable `mesh_list_agents` and
+`mesh_send_message`, B automatically processed the request and called
+`mesh_send_message` with its real result, and A consumed that exact result through
+`mesh_wait`. Native callback records exist for both Agents. B's authenticated
+result envelope had message ID `d5748da7-fc8b-445f-8c77-02cb914ce090`; A's actual
+tool output contained that same message ID, then its model reported the expected
+437 and nonce. A numeric answer alone was not accepted as communication proof.
+
+For **Test D**, A's model called remote creation twice using the same stable
+request key and received C's same real native Session ID. C's model sent an
+authenticated follow-up to A, which consumed and understood it. The target cwd,
+native identity and creating Session attribution matched the real gpuplct test
+environment. Operator-only duplicate-create evidence remains separate.
+
+For **Test E**, A's model renamed B through a real Mesh tool; a native read on B
+verified the actual task name. A subsequent native name change synchronized to
+the Hub, and another Mesh rename changed B's native name. The recovery run below
+also verified those names survived Hub/Node restarts. A create outside the remote
+directory allowlist was rejected as a real destination check.
+
+Evidence is `.mesh/cluster/acceptance-evidence.json`, archived separately as
+`acceptance-evidence-ABC-delivery-passed.json`. Both the earlier orphan-output
+protocol failure and the missing-runtime-helper failure remain preserved and are
+not replaced with manufactured successes. The complete package/correlated native
+output path supersedes those failures for this fresh successful run.
+
+## Earlier acceptance failures and their scope
+
+The first genuine cluster acceptance run started at **11:54:26 UTC** and, while still
 running, recorded the following individual checks in
 `.mesh/cluster/acceptance-evidence.json`:
 
@@ -123,10 +195,120 @@ continuation via previous_response_id is only supported on Responses WebSocket v
 
 The waiting sender test turn was explicitly interrupted only after the recipient
 was confirmed terminal. No model result or successful reply was manufactured.
-The original failure remains in `acceptance-evidence.json`. This recipient
+The original failure remains in `acceptance-evidence-fresh-output-failed.json`. This recipient
 history contains the invalid orphan output and must not be reused for a clean
-protocol retest. A safe paired-call injection correction is under investigation;
-design/source inspection alone does not resolve this failed acceptance item.
+protocol retest. The later successful fresh run above uses a correlated native
+output extension and a complete runtime package; it does not repair or reuse this
+failed recipient's history.
+
+A second fresh run at **12:49:41–12:50:33 UTC** failed because the isolated native
+installation was missing the sibling `codex-code-mode-host` runtime helper. A
+reported numeric answer/nonce was insufficient: the native callback check found
+no genuine Mesh tool records and correctly failed. Neither Agent sent the
+required peer request. Evidence is retained in
+`acceptance-evidence-helper-missing.json`. Installing and verifying the complete
+runtime package resolved that deployment defect for the later successful run.
+
+## Real recovery and security acceptance
+
+At **13:01:20–13:02:00 UTC**, `acceptance-recovery.py --run` exited 0 with all
+**22** checks true against Mesh SHA-256
+`cb4debe32e14fefc00638b1fc49abf3ecbe25a56df5343227fbf1cb2564624ce`.
+Before service interruption, authoritative native status reads found every known
+project Session idle or unloaded. Only the project gpuplct Node and project ali
+Hub user services were stopped/restarted; all services were restored afterward.
+
+Agent A's actual model made **two distinct completed native callbacks** to
+`mesh_send_message` using the identical stable message ID
+`mesh-recovery-5fa03875d28343e6bf518b19d2a1c134`, with `message_type=result` and
+`delivery_mode=notify`. The tool results bound the actual A sender to B, and the
+second call returned `duplicate:true`. The operator did not impersonate a sender.
+
+With gpuplct stopped, one durable Hub row existed at `hub_received` and no target
+delivery row existed. After a real Hub stop/start, that same pending row/content
+hash and Agent IDs/names survived. Once gpuplct reconnected, the stage advanced to
+`node_received`, explicitly **not** `processed`. The destination had exactly one
+durable row, `turn_id:null`, `wake_counted:0`. A further ordinary Node restart and
+inbox replay still produced one copy, with no new B model turn. B's canonical
+native history remained
+`021eb05abf2ae3ec51c9d1c54ba91ab09ba2eed0700199f64fe6dbfdf14115ff`.
+Both Nodes registered new connection generations; native IDs/names survived.
+
+While the Hub was actually stopped, an independent ordinary installed native
+Codex App Server completed a genuine local model/dynamic-tool turn on Session
+`01a24125-6d52-7770-8c4d-10b82e7f0ebe`, with read-only/on-request safety,
+20 streamed Agent deltas, trusted matching caller identity, and original-ID/history
+preservation after child restart. This verifies local native inference remains
+usable during Mesh infrastructure downtime.
+
+Real negative checks returned HTTP **401** for an unauthenticated request, refused
+an operator attempting to forge an Agent sender, refused a native read outside
+the destination allowlist, and refused a disabled native filesystem mutation
+method. No live Node credential was used to fence a connection. Approval/WS
+controller checks remain the separate genuine router procedure below.
+
+Evidence: `.mesh/cluster/recovery-evidence.json` and
+`.mesh/recovery-local-native-evidence.json`. These demonstrate durable
+notification replay and deduplication; they do not prove every crash timing,
+unbounded stress case, permission combination or exactly-once model execution.
+
+## Actual patched native TUI evidence
+
+The primary upstream-integration agent's real PTY test
+`.mesh/native-tui-model.json` exited 0 with **17** checks true. Captured raw terminal
+output and frame text verify native command-center styling/layout, simultaneous
+local/remote tasks, local/global toggle behavior, exact remote selection and Task
+Details, Enter into the native remote conversation, and a real composer prompt.
+Independent structured native-history inspection proved exactly one new completed
+model turn executed `hostname; pwd` on `plct-gpu` in the authorized gpuplct cwd and
+returned the unique test nonce. It also verified actual native
+`/rename Mesh native TUI renamed acceptance` persisted after client exit and
+synchronized to the Hub on Session `01a240ed-3734-7593-8b49-c017a0893a7b`.
+
+A subsequent **11**-check no-model run,
+`.mesh/native-tui-final-groups.json`, verifies the corrected left Project groups:
+local `~/...` remains separate from
+`gpuplct:~/gitproject/codex-mesh-test/workspace`, and the right Task Details shows
+the same remote path. Exact-ID search, Enter, original native history and composer
+also pass. Both JSON artifacts and their referenced `.ansi`/frame captures are
+real rendered evidence. The native lifecycle and Git protocol checks below are
+separate from rendered `/diff` or every possible model/permission UI setting.
+
+## Real remote native lifecycle, Git and capability checks
+
+At **13:23:03–13:23:07 UTC**, `acceptance-native-lifecycle.py` passed all **21**
+checks, with zero model turns or service interruptions, against Mesh SHA-256
+`8207621c7618e389d622d8df080e2b210dfc23e01c76186dcd44504d3d2f894f` and native
+binary SHA-256 `5f77600b6427fece9b3fd2ebdd5c842a9f37314f115bf9f486b6215d33f116b0`.
+
+- Native fork created actual new gpuplct ID
+  `01a24139-83f4-7950-81f5-19991c14615d` with inherited exact history and cwd.
+  It remained undiscoverable until explicit Mesh join. The original B Session's
+  ID/name/cwd/history/model/safety policy remained unchanged.
+- The fork selected actual available `gpt-6.2-sol` with `low` reasoning. Native
+  read-only/no-network sandbox, human reviewer and `on-request` approval were
+  maintained; a dangerous sandbox setting was rejected before application.
+- Native archive moved the joined fork to the separate `archived` membership
+  state and global native archive filter. Native unarchive restored the same ID,
+  Task Name and exact history to normal discovery.
+- The fork's cwd was changed to its own fixture under
+  `gpuplct:~/gitproject/codex-mesh-test/workspace/native-lifecycle-ffd1b488aafe`.
+  Native `gitDiffToRemote` returned the exact remote commit base and change;
+  its SHA-256 `426f6cea576c717f3d67dbe92e4f9844be4c62a415d2e440e82e88655de00478`
+  matches Git's independently observed remote diff. Native file reading matched
+  the target file hash, and an outside-allowlist diff cwd was denied.
+- Both real Nodes reported OS, architecture, actual CPU count and memory, local
+  software versions, allowed directories, tag lists, 11 available models each
+  and four concurrent turns of capacity. Accelerator runtime was explicitly
+  `not_probed`; these descriptors do not establish working GPU/NPU drivers.
+
+Evidence: `.mesh/cluster/native-lifecycle-evidence.json`. The earlier run during
+the staging/deployment transition passed 15 checks against the old backend but
+failed native archive metadata synchronization. It is preserved as
+`native-lifecycle-evidence-old-backend.json`; the newer deployed artifact passed
+the full procedure. These are actual native RPC checks. The fork/fixture is ready
+for the independent rendered TUI `/diff` check, which this evidence explicitly
+does not claim (`actualTuiDiffTest:false`).
 
 ## Real native WebSocket router probe
 
@@ -220,6 +402,99 @@ records `meshToolsAttached:false`. Arbitrary saved IDs are not automatically
 resumed or published, and the active development Session/default daemon was not
 used as a test subject.
 
+## Shared-backend privacy boundary
+
+A source audit found that forwarding every notification from a shared native
+backend could expose unjoined Session events. Node and Hub now filter native
+events by explicitly enrolled Session ownership, and an external Node leaves
+unjoined approvals and non-Mesh tools to their original frontend. The following
+real probe verifies this fix independently of the deployed cluster evidence.
+
+At **13:10:46–13:11:00 UTC**, the isolated shared-backend procedure with
+`--privacy-turn` exited 0 with all **20** checks true against Mesh SHA-256
+`e6a9a927cf6b57a95e57990d66fc642625867ca67a4a11e80bc487b5b48e860d`
+and installed native Codex 0.173. It created its own unjoined native Session
+`01a2412d-c287-77c2-a998-1057cd3d95d1` and ran exactly one harmless genuine model
+turn. The original frontend's distinct `original_host_probe` dynamic tool received
+the trusted matching native thread/call ID and was answered successfully; one
+real command approval reached the original frontend, was declined and resolved.
+
+Throughout that unjoined turn and native rename, a live authenticated Hub
+WebSocket subscriber received **zero** events containing the unjoined ID,
+private task name/nonce, conversation content or approval. Discovery never
+advertised that Session. After explicit enrollment of the earlier original test
+Session, the same subscriber received its joined native event, proving the
+subscriber/filter path was working. The original saved-ID/history/safety and
+external-runtime lifecycle checks also remained true. All owned processes were
+reaped after the privacy turn was confirmed terminal; no deployed cluster service
+or real private Session was touched.
+
+Evidence is `.mesh/existing-join-privacy-evidence.json`. The preceding run had
+already measured the same 20 checks successfully but its harness failed while
+closing the Hub observer's WebSocket because no close frame was echoed. Its
+failed aggregate is preserved as
+`existing-join-privacy-evidence-close-failed.json`. Client close handling and the
+cleanup `finally` path were corrected, every recorded old PID was verified
+terminal, then the scoped isolated procedure was repeated to verify cleanup and
+produce the successful evidence above. This privacy test is independent of the
+existing-thread tool attachment evidence below.
+
+## Genuine existing-session tools and callback ownership
+
+At **13:19:40 UTC**, `scripts/probe-existing-mesh-tools.py` passed all **19**
+checks using a separately packaged native CLI, SHA-256
+`5f4a26da88e8cf164c20000f5ab57e769806dc98f64bc4e007014a506dbd3ddf`,
+including its adjacent runtime helper. The probe first ran a real model turn
+and original dynamic tool on native ID `01a24135-e689-7e33-818a-397c3be10652`.
+After the experimental Mesh join on that same loaded App Server, the exact prior
+history hash, native ID/name/cwd, and approval/sandbox policy remained unchanged.
+The real model still used its original tool and original developer marker, and
+also called `mesh.mesh_whoami` with native caller, turn and call IDs. The original
+frontend did not receive the reserved Mesh callback. A competing owner and an
+arbitrary policy parameter were rejected. A separate same-home native process
+was refused a second writer while the actual owner was live.
+
+Disconnecting the Mesh tool host and rebinding during a pending callback resolved
+the same original turn without replay. After the owned native server exited,
+explicit same-ID restore preserved the complete just-recorded history, and both
+original and Mesh tools genuinely worked after restart. Evidence:
+`.mesh/existing-mesh-tools-native-safety.json`. A separate no-inference run with
+the host flag omitted verified no advertised capability, a rejected join, and
+unchanged native metadata (`.mesh/existing-mesh-tools-host-optin-negative.json`).
+The earlier unpackaged CLI attempt did not invoke tool callbacks because it lacked
+its native helper; that failed result remains in `.mesh/existing-mesh-tools-native.json`.
+These results validate native attachment, not the three-host Test C.
+
+At **13:22:16 UTC**, `scripts/probe-existing-node-tools.py` passed all **16**
+checks using that native binary SHA and Mesh SHA-256
+`8207621c7618e389d622d8df080e2b210dfc23e01c76186dcd44504d3d2f894f`.
+It ran an original model/tool turn **before** creating the isolated Hub and Node,
+then used `mesh.join_agent` to attach Node to that same privately authenticated
+Unix App Server. Original thread `01a24138-4a0f-7c22-bb36-35ae7d27684f` kept ID,
+name, cwd, exact history and native safety settings. The real model called
+namespaced `mesh_whoami`, `mesh_list_nodes`, and `mesh_send_message` through the
+actual Node and Hub. The real peer `01a24139-09a8-76d3-8984-9c2e49c20c55` received
+an attributed notify without a new inference turn. The original tool continued
+to use only its original frontend. Restarting **only the Node** preserved the
+native server and prior history; a subsequent genuine model callback was rebound
+to the restarted Node. All isolated test processes were reaped. Evidence:
+`.mesh/existing-node-tools-evidence.json`. No deployed test service was restarted
+for this isolated procedure.
+
+At **13:32:57 UTC**, the same genuine isolated procedure passed all **16** checks
+again with the merged native package SHA-256
+`4630223be8814b051fa28450458887a155cb278d60c3b4b31431ba153a84746f` and Mesh SHA-256
+`62c71d6f4e49dd52fbf130dd410c9fa4c402783b97a38078ba4bcc5c3c336a62`.
+Original native ID `01a24142-1133-7cb3-b934-e946ac555590` and notify peer
+`01a24142-7161-7d91-9766-4ff705ee6f39` were distinct fresh sessions; all prior
+identity/history/safety, real tool, privacy, rebind, and cleanup assertions were
+true. Evidence is `.mesh/existing-node-tools-final-evidence.json`.
+
+Two focused native App Server unit tests also passed callback target, response
+ownership, existing-tool routing and rebind semantics; these deterministic tests
+are separate from the real model/native/Node evidence above. Native App Server
+and protocol Clippy with `-D warnings` exited 0 on the merged patch stack.
+
 ## Local checks and native TUI limit
 
 The App Server module's three unit tests passed: cancellation cleanup, reordered
@@ -242,3 +517,98 @@ WebSocket address. The captured project-owned terminal output is
 but native TUI use needs an appropriate root endpoint bridge or a verified native
 parser change. This initial failure does not prove remote TUI interaction; a
 later patched/bound TUI run must explicitly supersede it.
+
+## Final merged native TUI and offline enqueue wake acceptance — 2026-12-04 14:34–14:41 UTC
+
+Patch 0006 now carries the source-level `find_builtin_command` fix that lets the
+router-enabled native TUI resolve `/mesh`, `/send` and `/spawn`; clean replay still
+verifies all 70 touched upstream files against pinned commit
+`fcff6f6317b59220fa4a928b10c8f75cc706960d`. The final native CLI was rebuilt as
+Codex 0.173.0 and deployed separately on both Nodes with its version-matched
+official helper package. It did not replace either system `codex` installation.
+
+The real command-center PTY run `.mesh/native-tui-fixed.json` passed all
+**20 checks** with deployed Mesh SHA-256
+`6b20fe6f1b97356e575d7df77f7087e02cc628ef0bb39a137ea1d970301aedc9` and native CLI SHA-256
+`07a060c8e6839215abde5fef387daedd8f0f95e2be820d00df4cb23c817da0e0`. It verifies local/global roster and remote Project
+labels/details, exact remote Session selection, entering the native conversation,
+`/mesh nodes|agents|whoami|inbox`, `/status`, `/send` and `/spawn` argument-error
+help, and a rendered remote `/diff` pager containing the known fixture marker.
+The slash reads did not add a model turn. `/send` and `/spawn` are verified here
+for command resolution and safe missing-argument handling; this run did not send
+a message or create an Agent through those shortcuts.
+
+The new real three-machine acceptance `scripts/acceptance-offline-wake.py`
+passed **16 checks** in 45 seconds. It resumed A's original test
+Session without changing its ID/history; stopped only the managed gpuplct Mesh
+Node; had A's actual native model call `mesh_send_message` once with a stable
+`enqueue` request; and read-only SQLite observations found one Hub row while
+offline and no target copy. After Node reconnect, B completed one genuine native
+turn, understood the request marker and result, and sent an attributed result to
+A. The delivery became `processed` exactly once with `wake_counted=1`. A second
+managed Node restart left the delivery, turn ID and canonical B history unchanged.
+Evidence: `.mesh/cluster/offline-wake-final-evidence.json`; new B turn
+`01a24180-eb67-7703-a230-db49de0ee034`.
+
+At that checkpoint the Hub/Node deployment was online at Mesh SHA-256
+`6b20fe6f1b97356e575d7df77f7087e02cc628ef0bb39a137ea1d970301aedc9`. The final runtime package hash is
+`01af81bdd0f32ed2f8e8cf0a6c29303abd1b02caad14b692d1997f63d65afb72`; its V8 helper is the matching official installed package
+(`ce6427e9edfadc3bf1fbc0c60b4724eff534e4dabd1193185897c87ce5838da8`), not a
+source-built helper.
+
+The strengthened offline-wake harness passed another **16 checks** at
+**14:50:25–14:50:56 UTC**, against the same deployed Mesh/native hashes. It
+checks every page of gpuplct native session statuses before stopping the Node,
+excludes all previous B turn IDs and asserts the delivery turn ID equals the
+single new turn. Evidence: `.mesh/cluster/offline-wake-final-verified-evidence.json`;
+new B turn `01a24189-c517-78b0-bace-0753916ef1ee`. The earlier success is retained.
+The first attempt before explicit A resume was rejected with native `thread not
+found`; it sent no request and cleanup restarted the managed Node. That failed
+aggregate was overwritten by the successful run; its error is documented here,
+not claimed to exist in a separate evidence file.
+
+
+## ACL-fixed final deployment and successful TUI shortcut actions
+
+A final review found that `mesh/control` checked only the outer `mesh.native`
+grant. The fix maps every supported inner operation to its corresponding Mesh
+grant and rejects it before a controller claim or Node forwarding. Unknown
+operations fail closed. Two new unit tests cover helper grant mapping and the
+real async dispatch path. The complete workspace now passes **34 tests with one
+ignored**, formatter, Clippy with warnings denied and a release build.
+
+A real isolated Hub HTTP probe (no Node or Codex process) passed seven checks,
+including denial of six inner operations using a `mesh.native`-only client.
+This is an actual HTTP authorization test with synthetic test credentials, not a
+model or three-host acceptance. Evidence: `.mesh/native-acl-http-final-evidence.json`.
+
+The fixed release was deployed only after every managed test session was idle or
+unloaded. The final real PTY run passed **27 checks** against Mesh SHA-256
+`17f3da9988c169765f09b804ee095d2f5bca7f79c322ab9f88197ebecc772f1d` and native CLI SHA-256
+`07a060c8e6839215abde5fef387daedd8f0f95e2be820d00df4cb23c817da0e0`.
+The tested and deployed hashes agree. In addition to roster, path, Mesh read,
+status and rendered diff checks, `/send` delivered one authenticated ordinary
+message from the remote fixture Session to an explicitly joined ascend test
+Session. Native history proves the recipient did not start inference. `/spawn`
+created one distinct joined gpuplct native Session with the exact allowed cwd
+and creating Session attribution; its history has zero turns. This supersedes
+the earlier validation-only shortcut limitation for these tested actions.
+Evidence: `.mesh/native-tui-final-actions-verified.json`; spawned ID
+`01a24198-5f82-7ed1-b442-45c7dd8c8865`.
+
+The first action smoke failed because the harness sent Escape to the diff pager,
+which requires `q`; shortcut text stayed in that pager. It created no Agent,
+delivered no message and started no model turn. Its failed evidence and frames
+remain in `.mesh/native-tui-final-actions.json` and companion files. The harness
+now sends `q` and checks that the native composer is visible before further
+input. Both the PTY and offline-wake scripts now refuse an existing evidence
+path at startup so a rerun cannot overwrite prior results.
+
+
+Final read-only deployment verification at **15:08:04 UTC** passed all seven
+checks: Mesh hashes match the manifest on ascend/ali/gpuplct, native CLI hashes
+match on both Nodes, both expected persistent Node IDs are online, and every
+managed native Session is idle or unloaded. Connection generations were 20 on
+ascend and 26 on gpuplct. Evidence: `.mesh/final-deployment-verification.json`.
+The corresponding runtime state, credentials, terminal captures, databases and
+build artifacts remain ignored by Git.

@@ -12,6 +12,7 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo build --release --locked
+python3 scripts/check-native-patches.py
 ```
 
 The App Server module's unit tests use synthetic frames to verify request-ID
@@ -117,8 +118,60 @@ processes are reaped after the already completed source thread is checked.
 The current workspace also has `.mesh/external-native-evidence.json` from the
 earlier genuine test; `probe-existing-join.py` defaults to that exact metadata.
 For fresh reproduction, use `--original-output` as above. Result:
-`.mesh/existing-join-evidence.json`. `meshToolsAttached:false` is an explicit
-remaining limitation, not a skipped assertion that implies tool support.
+`.mesh/existing-join-evidence.json`. That procedure deliberately uses the
+stock metadata-only path (`meshToolsAttached:false`); the opt-in tool path is
+tested separately below.
+
+For a shared-backend privacy boundary check, explicitly add one genuine model
+turn on a **new project-owned unjoined** Session:
+
+```sh
+.mesh/venv/bin/python scripts/probe-existing-join.py --privacy-turn \
+  --evidence .mesh/existing-join-privacy-evidence.json
+```
+
+The original frontend supplies and answers a non-Mesh dynamic tool, receives a
+real native command approval and declines it. A simultaneously authenticated Hub
+WebSocket subscriber must receive no private Session ID, task name, message
+content, history or approval event, and global discovery must omit the unjoined
+Session. The same live subscriber must subsequently receive a native event for
+the explicitly joined original Session, proving that silence was filtering rather
+than a dead connection. The test only reads its own two native Sessions and never
+uses the default daemon or another user's private Session. Its one model turn is
+confirmed terminal before cleanup. This procedure separately verifies the
+privacy fix on the artifact hash captured in its evidence.
+
+## Existing Session model tools from its original native actor
+
+Build the patched native runtime package and Rust Mesh release. Use the packaged
+CLI alongside its required native helpers; a bare development binary cannot
+service all dynamic tool calls. These probes use private new native App Servers,
+never the installed default daemon. Their real model turns and private runtime
+files do not affect the deployed test cluster.
+
+```sh
+./scripts/build-native.sh
+cargo build --release --locked
+native_bin="$PWD/artifacts/native/package/bin/codex-mesh-native"
+.mesh/venv/bin/python scripts/probe-existing-mesh-tools.py \
+  --codex "$native_bin" --workspace "$PWD/.mesh/native-join-probe" \
+  --evidence .mesh/existing-mesh-tools-native-safety.json
+.mesh/venv/bin/python scripts/probe-existing-mesh-tools.py \
+  --codex "$native_bin" --workspace "$PWD/.mesh/native-join-negative" \
+  --negative-opt-in --evidence .mesh/existing-mesh-tools-host-optin-negative.json
+.mesh/venv/bin/python scripts/probe-existing-node-tools.py \
+  --codex "$native_bin" --binary "$PWD/target/release/codex-mesh" \
+  --evidence .mesh/existing-node-tools-evidence.json
+```
+
+The first procedure proves native ownership, additive tooling, exact prior history
+and permission preservation, second-writer refusal, and same-turn callback rebind
+plus saved resume after a real native restart. The negative gate never starts
+inference. The last procedure creates the original model/tool history before the
+actual Hub and Node exist, joins it without a second native process, and verifies
+real model discovery and attributed notify through the Hub. It restarts just the
+Node and verifies the original App Server and prior history survive. These
+isolated checks complement, rather than replace, the three-host acceptance run.
 
 ## Real cluster deployment and discovery
 
@@ -197,6 +250,78 @@ another turn merely because an observation deadline expired. A request may still
 be running on its Node.
 
 ## Acceptance and operational recovery
+
+For native remote lifecycle/configuration checks after the current artifact is
+deployed and the healthy A/B/C acceptance run has passed:
+
+```sh
+.mesh/venv/bin/python scripts/acceptance-native-lifecycle.py
+```
+
+It forks only a known healthy gpuplct test Session, verifies a distinct native ID
+and inherited history, explicitly enrolls the fork, selects another model from
+the destination's actual native catalog, applies reasoning/read-only/human
+approval settings, and verifies that the source Session is unaffected. It checks
+native archive/unarchive against the real global archived/normal list through
+one reserved WebSocket controller. It starts no model turns and stops no service.
+
+A newly created remote Git fixture lives below the authorized test workspace.
+Its commit uses per-command test identity and no hooks; its `origin` is a local
+path and only local tracking refs are set, with no network push/fetch. Native
+`gitDiffToRemote` must return the actual remote change/base SHA, and `fs/readFile`
+must match the remote file hash. An outside-allowlist diff cwd is denied. The
+fork's cwd moves to that fixture for a later actual TUI `/diff` test; the source
+cwd remains unchanged. Live Node CPU/memory/software/model/tag/concurrency
+descriptors are also checked. Evidence:
+`.mesh/cluster/native-lifecycle-evidence.json`.
+
+This procedure records `actualTuiDiffTest:false`: native `gitDiffToRemote`
+transport evidence alone does not establish `/diff` rendering. Upstream TUI's
+remote `/diff` uses a workspace command runner; the integration must route that
+specific read-only operation safely without exposing a generic remote shell.
+
+The final merged package now supersedes that earlier limit for the tested route.
+Run the no-model rendered smoke with a prepared harmless remote Git fixture:
+
+```sh
+.mesh/tui-venv/bin/python scripts/native-tui-smoke.py \
+  --manifest .mesh/cluster/manifest.json --mesh target/release/codex-mesh \
+  --codex artifacts/native-final/package/bin/codex-mesh-native \
+  --output .mesh/native-tui-UNIQUE_RUN --patched \
+  --remote-session FIXTURE_SESSION_ID --mesh-commands --shortcut-actions \
+  --diff-marker KNOWN_FIXTURE_MARKER
+```
+
+The first no-model run passed 20 read/validation checks. The final run with
+`--shortcut-actions` passed 27 checks: it sent one ordinary message to an
+explicitly joined local test peer without waking it, and created one idle joined
+Agent with exact native ID, cwd and creator checks. It verifies the pager closes
+back to the composer. This optional flag creates a persistent project test
+session; omit it for a read-only smoke. The separate offline wake procedure
+below exercises a real enqueued request and model-tool reply over a Node restart.
+
+For that procedure, first ensure successful Test C evidence and idle/terminal
+project A/B Sessions, then run with a fresh evidence filename:
+
+```sh
+python3 scripts/acceptance-offline-wake.py \
+  --manifest .mesh/cluster/manifest.json \
+  --cluster-evidence .mesh/cluster/acceptance-evidence-ABC-delivery-passed.json \
+  --evidence .mesh/cluster/offline-wake-UNIQUE_RUN.json
+```
+
+Replace the capitalized placeholders with the fixture values and a fresh run name.
+It checks every page of gpuplct session statuses, resumes only A's existing test
+Session without changing history, and verifies the exact managed gpuplct Node
+service/config, then stops only that Node. A's
+real native model enqueues one stable-ID request while B is offline. Read-only
+Hub/Node SQLite queries inspect only that ID. The script restarts the Node,
+verifies B's one completed result turn and attributed reply, then performs a
+second Node restart and proves the same processed row/turn/history remain. Its
+`finally` cleanup starts the project Node if an earlier assertion exits. It
+does not stop the Hub. Evidence is written to
+`.mesh/cluster/offline-wake-evidence.json`; use a fresh output path when preserving
+prior attempts. Both new harnesses refuse existing evidence output paths.
 
 Use the original objective's Tests A–H as the complete acceptance checklist. In
 particular, retain separate evidence for genuine model-to-model bidirectional

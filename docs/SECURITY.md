@@ -20,16 +20,28 @@ external server. It can explicitly join a thread proven loaded by that same serv
 and resume its known saved catalog IDs. Unknown saved threads first require an
 explicit native restore through their owning server. It never scans private
 histories or attaches the default user daemon/development session implicitly.
-General cross-process ownership migration/detection is not implemented; never
-start a second Codex process for a thread already controlled elsewhere. The Node
-state directory itself has an exclusive process lock.
+Pinned native local storage has an exclusive per-thread writer lock within one
+Codex home; a separate project process was rejected when it tried to restore the
+actual native ID still held by its owner. This does not imply support for cross-home
+or cross-version ownership migration. Never intentionally start a second controller
+for a thread already held elsewhere. Node state also has an exclusive process lock.
 
-Metadata joining is distinct from model integration. Imported original sessions
-retain their developer instructions, context and permissions; dynamically adding
-Mesh tools and an additive static wake policy to them remains separate work.
-Native callbacks in shared servers are broadcast to subscribers by upstream, so
-tool namespace ownership must be resolved before advertising arbitrary existing
-sessions as fully tool-capable. A metadata join alone does not establish this.
+Metadata joining is distinct from model integration. The patched native host
+must opt in with `--mesh-tools` and the Node with `enable_existing_session_tools`.
+First `thread/mesh/join` changes only the fixed `mesh` tool namespace and an
+additive, retained static host policy. Request parameters cannot supply arbitrary
+tool schemas or instruction strings. Native identity, prior history, original tool
+catalog, developer instructions and permissions are preserved. Attachment requires
+the selected original actor to be loaded and idle; reconnect of a currently owned
+catalog may rebind without touching running work. The default remains metadata-only.
+
+Reserved `mesh` callbacks are sent only to the explicitly claiming native
+connection; other subscribers cannot answer them or displace a connected owner.
+An owner disconnect releases the claim; the next authorized explicit rebind can
+answer an existing pending callback without replaying the model turn. Non-Mesh
+tool callbacks keep their original native routing. Native endpoint credentials
+are already trusted operator authority over that App Server, so operators must
+not share a `--mesh-tools` endpoint with untrusted local/native clients.
 
 Nodes have separately provisioned credentials bound to persistent Node UUIDs.
 An authenticated Node may register and assert native sessions only under that
@@ -42,6 +54,9 @@ Operators have separate client credentials. An optional per-credential exact
 operation allowlist can restrict discovery/control. Node credentials cannot
 invoke raw native operator control; clients cannot spoof an Agent message sender.
 Discovery-only client subscriptions do not receive native event contents.
+Native `mesh/control` also requires the grant for the inner operation, such as
+`mesh.send_message` or `mesh.create_agent`; `mesh.native` alone does not authorize
+these shortcuts. Unknown operations are rejected before forwarding.
 Deletion and permission escalation are not exposed as peer operations.
 
 ## Transport and credentials

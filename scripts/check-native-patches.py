@@ -21,6 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, default=ROOT / "upstream/codex")
     parser.add_argument("--evidence", type=Path, default=ROOT / ".mesh/native-patch-replay.json")
+    parser.add_argument("--prepare", action="store_true", help="Apply remaining patches only when touched files match an exact stack prefix")
     args = parser.parse_args()
     baseline = json.loads((ROOT / "docs/UPSTREAM_BASELINE.json").read_text())["commit"]
     patches = sorted((ROOT / "patches").glob("*.patch"))
@@ -38,10 +39,36 @@ def main():
         def git(*arguments):
             return subprocess.check_output(["git", "-C", str(args.upstream), *arguments], env=env)
 
+        def matches_stage():
+            for path in sorted(touched):
+                result = subprocess.run(["git", "-C", str(args.upstream), "show", ":" + path],
+                                        env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                actual = args.upstream / path
+                if result.returncode:
+                    if actual.exists():
+                        return False
+                elif not actual.is_file() or actual.read_bytes() != result.stdout:
+                    return False
+            return True
+
         git("read-tree", baseline)
-        for patch in patches:
+        prefix = 0 if args.prepare and matches_stage() else None
+        for index, patch in enumerate(patches, 1):
             git("apply", "--cached", "--check", str(patch))
             git("apply", "--cached", str(patch))
+            if args.prepare and matches_stage():
+                prefix = index
+        if args.prepare:
+            if prefix is None:
+                raise SystemExit("Touched upstream files match no exact patch-stack prefix; refusing to overwrite edits")
+            for patch in patches[prefix:]:
+                subprocess.run(["git", "-C", str(args.upstream), "apply", "--check", str(patch)], check=True)
+                subprocess.run(["git", "-C", str(args.upstream), "apply", str(patch)], check=True)
+                print("Applied: " + patch.name)
+            if not matches_stage():
+                raise SystemExit("Prepared checkout differs from replayed final patch stack")
+            print(f"Prepared complete patch stack: {len(patches)} patches ({prefix} already applied)")
+            return
         for path in sorted(touched):
             expected = git("show", ":" + path)
             actual = (args.upstream / path).read_bytes()

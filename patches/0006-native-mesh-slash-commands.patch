@@ -1,0 +1,591 @@
+diff --git a/codex-rs/app-server-protocol/src/protocol/common.rs b/codex-rs/app-server-protocol/src/protocol/common.rs
+index f47d59f9fd..d7d6e95c9c 100644
+--- a/codex-rs/app-server-protocol/src/protocol/common.rs
++++ b/codex-rs/app-server-protocol/src/protocol/common.rs
+@@ -976,6 +976,13 @@ client_request_definitions! {
+         serialization: thread_id(params.thread_id),
+         response: v2::ThreadMeshJoinResponse,
+     },
++    #[experimental("mesh/control")]
++    /// Run an authenticated Mesh user command without starting a model turn.
++    MeshControl => "mesh/control" {
++        params: v2::MeshControlParams,
++        serialization: thread_id(params.thread_id),
++        response: v2::MeshControlResponse,
++    },
+     #[experimental("thread/prepareApprovedPlan")]
+     ThreadPrepareApprovedPlan => "thread/prepareApprovedPlan" {
+         params: v2::ThreadPrepareApprovedPlanParams,
+diff --git a/codex-rs/app-server-protocol/src/protocol/v2/mesh.rs b/codex-rs/app-server-protocol/src/protocol/v2/mesh.rs
+new file mode 100644
+index 0000000000..72fb97e313
+--- /dev/null
++++ b/codex-rs/app-server-protocol/src/protocol/v2/mesh.rs
+@@ -0,0 +1,37 @@
++use crate::JsonSchema;
++use crate::TS;
++use serde::Deserialize;
++use serde::Serialize;
++use serde_json::Value;
++
++/// A native user command handled by the authenticated Mesh router.
++/// The router derives the caller from this real thread and never from arguments.
++#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++#[ts(export_to = "v2/")]
++pub struct MeshControlParams {
++    pub thread_id: String,
++    pub operation: String,
++    pub arguments: Value,
++}
++
++#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
++#[ts(export_to = "v2/")]
++pub struct MeshControlResponse {
++    pub result: Value,
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn mesh_control_keeps_native_identity_and_rejects_extra_sender_field() {
++        let params = serde_json::json!({"threadId":"native-thread","operation":"mesh_list_nodes","arguments":{}});
++        let decoded: MeshControlParams = serde_json::from_value(params.clone()).unwrap();
++        assert_eq!(decoded.thread_id, "native-thread");
++        let mut spoof = params;
++        spoof["senderSessionId"] = serde_json::json!("other-thread");
++        assert!(serde_json::from_value::<MeshControlParams>(spoof).is_err());
++    }
++}
+diff --git a/codex-rs/app-server-protocol/src/protocol/v2/mod.rs b/codex-rs/app-server-protocol/src/protocol/v2/mod.rs
+index d9fd755335..b1e283c61e 100644
+--- a/codex-rs/app-server-protocol/src/protocol/v2/mod.rs
++++ b/codex-rs/app-server-protocol/src/protocol/v2/mod.rs
+@@ -20,6 +20,7 @@ mod hook;
+ mod item;
+ mod mcp;
+ mod memory;
++mod mesh;
+ mod model;
+ mod model_provider;
+ mod model_provider_error;
+@@ -64,6 +65,7 @@ pub use hook::*;
+ pub use item::*;
+ pub use mcp::*;
+ pub use memory::*;
++pub use mesh::*;
+ pub use model::*;
+ pub use model_provider::*;
+ pub use model_provider_error::*;
+diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
+index 6498bcc37c..8722bef94f 100644
+--- a/codex-rs/app-server/src/message_processor.rs
++++ b/codex-rs/app-server/src/message_processor.rs
+@@ -1520,6 +1520,9 @@ impl MessageProcessor {
+                     .thread_set_name(request_id.clone(), params)
+                     .await
+             }
++            ClientRequest::MeshControl { .. } => Err(invalid_request(
++                "Mesh commands require the authenticated Mesh router",
++            )),
+             ClientRequest::ThreadMeshJoin { params, .. } => {
+                 self.thread_processor
+                     .thread_mesh_join(&request_id, params)
+diff --git a/codex-rs/tui/src/app/agent_center/render.rs b/codex-rs/tui/src/app/agent_center/render.rs
+index f177fae974..fd647ffe48 100644
+--- a/codex-rs/tui/src/app/agent_center/render.rs
++++ b/codex-rs/tui/src/app/agent_center/render.rs
+@@ -252,6 +252,7 @@ impl Renderable for AgentsOverviewView {
+                 let failed = state.refresh_failed || history.is_some_and(|s| s.failed);
+                 (failed && !state.loading).then(|| "Error loading tasks".to_owned())
+             })
++            .or_else(|| state.mesh_notice.clone())
+             .or_else(|| state.server_version_notice.clone());
+         if let Some(notice) = notice.filter(|_| !state.help) {
+             line(notice.dim(), inset(layout.footer), buf);
+diff --git a/codex-rs/tui/src/app/agents_overview_view.rs b/codex-rs/tui/src/app/agents_overview_view.rs
+index f22a8bf18e..f7e1ae94a8 100644
+--- a/codex-rs/tui/src/app/agents_overview_view.rs
++++ b/codex-rs/tui/src/app/agents_overview_view.rs
+@@ -196,6 +196,7 @@ pub(super) struct AgentsOverviewViewState {
+     /// Browse only while the server holds its lifecycle lock.
+     pub(super) removal: Option<AgentsOverviewAction>,
+     pub(super) server_version_notice: Option<String>,
++    pub(super) mesh_notice: Option<String>,
+     pub(super) search: String,
+     pub(super) history: Option<HistorySearch>,
+     browse_selection: Option<ThreadId>,
+@@ -853,6 +854,15 @@ impl BottomPaneView for AgentsOverviewView {
+             return;
+         }
+         if self.agents_keymap.new_task.is_pressed(key) {
++            if self
++                .selected_row()
++                .is_some_and(|row| crate::mesh::metadata(&row.thread).is_some())
++            {
++                self.state().mesh_notice = Some(
++                    "Open an agent and use /spawn to choose its node and directory.".to_owned(),
++                );
++                return;
++            }
+             self.app_event_tx.send(AppEvent::NewAgentsOverviewSession {
+                 backend_id: self.selected_row().and_then(|row| row.backend_id),
+                 cwd: self.selected_row().map(|row| row.thread.cwd.to_path_buf()),
+@@ -860,6 +870,13 @@ impl BottomPaneView for AgentsOverviewView {
+             return;
+         }
+         if self.agents_keymap.new_worktree.is_pressed(key) {
++            if self
++                .selected_row()
++                .is_some_and(|row| crate::mesh::metadata(&row.thread).is_some())
++            {
++                self.state().mesh_notice = Some("Mesh worktree creation is unavailable. Use an existing allowed directory with /spawn.".to_owned());
++                return;
++            }
+             if self.worktrees_enabled {
+                 self.app_event_tx.send(AppEvent::NewAgentsOverviewWorktree {
+                     backend_id: self.selected_row().and_then(|row| row.backend_id),
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index c7a0fd2dec..07950ad6f5 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -4217,6 +4217,50 @@ impl App {
+                 self.apply_keymap_clear(context, action).await;
+                 self.merge_startup_warnings(tui, &history_cell::StartupWarningsCell::default());
+             }
++            AppEvent::MeshDiff {thread_id,cwd} => {
++                let handle = app_server.request_handle();
++                let tx = self.app_event_tx.clone();
++                tokio::spawn(async move {
++                    let result = handle.request_typed::<codex_app_server_protocol::MeshControlResponse>(
++                        codex_app_server_protocol::ClientRequest::MeshControl {
++                            request_id: codex_app_server_protocol::RequestId::String(uuid::Uuid::new_v4().to_string()),
++                            params: codex_app_server_protocol::MeshControlParams {
++                                thread_id:thread_id.to_string(),operation:"mesh_get_diff".to_owned(),arguments:serde_json::json!({}),
++                            },
++                        }
++                    ).await;
++                    let text = match result {
++                        Ok(response) => response.result["diff"].as_str().unwrap_or("No changes detected.").to_owned(),
++                        Err(error) => format!("Failed to compute remote diff: {error}"),
++                    };
++                    tx.send(AppEvent::DiffResult(cwd,text));
++                });
++            }
++            AppEvent::MeshControl { thread_id, operation, arguments } => {
++                if self.current_displayed_thread_id() == Some(thread_id) {
++                    let handle = app_server.request_handle();
++                    let tx = self.app_event_tx.clone();
++                    tokio::spawn(async move {
++                        let response = handle.request_typed::<codex_app_server_protocol::MeshControlResponse>(
++                            codex_app_server_protocol::ClientRequest::MeshControl {
++                                request_id: codex_app_server_protocol::RequestId::String(uuid::Uuid::new_v4().to_string()),
++                                params: codex_app_server_protocol::MeshControlParams {
++                                    thread_id: thread_id.to_string(), operation: operation.clone(), arguments,
++                                },
++                            }
++                        ).await.map(|response| response.result).map_err(|error| error.to_string());
++                        tx.send(AppEvent::MeshControlResult { thread_id, operation, result: response });
++                    });
++                }
++            }
++            AppEvent::MeshControlResult { thread_id, operation, result } => {
++                if self.current_displayed_thread_id() == Some(thread_id) {
++                    match result {
++                        Ok(value) => self.chat_widget.add_info_message(crate::mesh::control_summary(&operation, &value), None),
++                        Err(error) => self.chat_widget.add_error_message(format!("Mesh command failed: {error}")),
++                    }
++                }
++            }
+             AppEvent::GenerateRecap { thread_id } => {
+                 if self.current_displayed_thread_id() == Some(thread_id) {
+                     if self.chat_widget.is_user_turn_pending_or_running() {
+diff --git a/codex-rs/tui/src/app_event.rs b/codex-rs/tui/src/app_event.rs
+index d26a373873..704bfde7fd 100644
+--- a/codex-rs/tui/src/app_event.rs
++++ b/codex-rs/tui/src/app_event.rs
+@@ -354,6 +354,20 @@ impl CapturedSideWork {
+ #[allow(clippy::large_enum_variant)]
+ #[derive(Debug, IntoStaticStr)]
+ pub(crate) enum AppEvent {
++    MeshDiff {
++        thread_id: ThreadId,
++        cwd: PathUri,
++    },
++    MeshControl {
++        thread_id: ThreadId,
++        operation: String,
++        arguments: serde_json::Value,
++    },
++    MeshControlResult {
++        thread_id: ThreadId,
++        operation: String,
++        result: Result<serde_json::Value, String>,
++    },
+     StatuslineRead(crate::chatwidget::StatuslineReadEvent),
+     AccountEmailLoaded {
+         request_id: uuid::Uuid,
+diff --git a/codex-rs/tui/src/bottom_pane/slash_commands.rs b/codex-rs/tui/src/bottom_pane/slash_commands.rs
+index 9cd8018e29..6c74fc11d5 100644
+--- a/codex-rs/tui/src/bottom_pane/slash_commands.rs
++++ b/codex-rs/tui/src/bottom_pane/slash_commands.rs
+@@ -72,6 +72,13 @@ pub(crate) struct BuiltinCommandFlags {
+ pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static str, SlashCommand)> {
+     built_in_slash_commands()
+         .into_iter()
++        .filter(|(_, cmd)| {
++            crate::mesh::commands_enabled()
++                || !matches!(
++                    cmd,
++                    SlashCommand::Mesh | SlashCommand::Send | SlashCommand::Spawn
++                )
++        })
+         .filter(|(_, cmd)| flags.allow_elevate_sandbox || *cmd != SlashCommand::ElevateSandbox)
+         .filter(|(_, cmd)| flags.collaboration_modes_enabled || *cmd != SlashCommand::Plan)
+         .filter(|(_, cmd)| flags.connectors_enabled || *cmd != SlashCommand::Apps)
+@@ -121,6 +128,14 @@ pub(crate) fn find_builtin_command(name: &str, flags: BuiltinCommandFlags) -> Option<SlashCommand> {
+         (!repeated_os.is_empty() && repeated_os.bytes().all(|byte| byte == b'o'))
+             .then_some(SlashCommand::Goal)
+     })?;
++    let routed_mesh_command = crate::mesh::commands_enabled()
++        && matches!(
++            cmd,
++            SlashCommand::Mesh | SlashCommand::Send | SlashCommand::Spawn
++        );
++    if routed_mesh_command {
++        return Some(cmd);
++    }
+     builtins_for_input(BuiltinCommandFlags {
+         token_activity_command_enabled: true,
+         daybreak_command_description: Some(""),
+         side_conversation_active: false,
+         ..flags
+     })
+     .into_iter()
+     .any(|(_, visible_cmd)| visible_cmd == cmd)
+     .then_some(cmd)
+ }
+diff --git a/codex-rs/tui/src/chatwidget/slash_dispatch.rs b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+index f9d1ccb8a7..e6aa300fe3 100644
+--- a/codex-rs/tui/src/chatwidget/slash_dispatch.rs
++++ b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+@@ -407,6 +407,9 @@ impl ChatWidget {
+             SlashCommand::Side | SlashCommand::Btw => {
+                 self.request_empty_side_conversation(cmd);
+             }
++            SlashCommand::Mesh | SlashCommand::Send | SlashCommand::Spawn => {
++                self.dispatch_mesh_control(cmd, "");
++            }
+             SlashCommand::Agents => {
+                 self.app_event_tx.send(AppEvent::OpenAgentsOverview);
+             }
+@@ -501,6 +504,20 @@ impl ChatWidget {
+             SlashCommand::Tui => self.show_tui_mode_picker(),
+             SlashCommand::Diff => {
+                 self.add_diff_in_progress();
++                if crate::mesh::commands_enabled() && self.remote_connection.is_some() {
++                    if let Some(thread_id) = self.thread_id {
++                        self.app_event_tx.send(AppEvent::MeshDiff {
++                            thread_id,
++                            cwd: self.session_cwd().clone(),
++                        });
++                    } else {
++                        self.on_diff_complete();
++                        self.add_error_message(
++                            "Open a native session before viewing its diff.".to_owned(),
++                        );
++                    }
++                    return;
++                }
+                 let tx = self.app_event_tx.clone();
+                 let runner = self.workspace_command_runner.clone();
+                 let cwd = self.session_cwd().clone();
+@@ -543,6 +560,9 @@ impl ChatWidget {
+             )),
+             SlashCommand::Warnings => self.app_event_tx.send(AppEvent::OpenWarnings),
+             SlashCommand::Status => {
++                if crate::mesh::commands_enabled() && self.remote_connection.is_some() {
++                    self.dispatch_mesh_control(SlashCommand::Mesh, "status");
++                }
+                 if self.should_prefetch_rate_limits() {
+                     let request_id = self.next_status_refresh_request_id;
+                     self.next_status_refresh_request_id =
+@@ -809,6 +829,9 @@ impl ChatWidget {
+             return;
+         }
+         match cmd {
++            SlashCommand::Mesh | SlashCommand::Send | SlashCommand::Spawn => {
++                self.dispatch_mesh_control(cmd, trimmed);
++            }
+             SlashCommand::Rc => self.add_error_message(
+                 "Open /rc and choose Disable to turn off remote control.".into(),
+             ),
+@@ -1314,6 +1337,29 @@ impl ChatWidget {
+         }
+     }
+ 
++    fn dispatch_mesh_control(&mut self, command: SlashCommand, text: &str) {
++        if !crate::mesh::commands_enabled() || self.remote_connection.is_none() {
++            self.add_error_message("Mesh commands require a connected Mesh session.".to_owned());
++            return;
++        }
++        if text.is_empty() && command != SlashCommand::Mesh {
++            self.add_info_message(crate::mesh::COMMAND_HELP.to_owned(), None);
++            return;
++        }
++        let Some(thread_id) = self.thread_id else {
++            self.add_error_message("Open a native session before using Mesh commands.".to_owned());
++            return;
++        };
++        match crate::mesh::parse_control(command.command(), text) {
++            Ok((operation, arguments)) => self.app_event_tx.send(AppEvent::MeshControl {
++                thread_id,
++                operation,
++                arguments,
++            }),
++            Err(message) => self.add_info_message(message, None),
++        }
++    }
++
+     fn ensure_usage_command_available(&mut self) -> bool {
+         if self.has_codex_backend_auth {
+             return true;
+@@ -1328,6 +1374,9 @@ impl ChatWidget {
+         }
+         match cmd {
+             SlashCommand::Ide
++            | SlashCommand::Mesh
++            | SlashCommand::Send
++            | SlashCommand::Spawn
+             | SlashCommand::Status
+             | SlashCommand::Daemon
+             | SlashCommand::Rc
+diff --git a/codex-rs/tui/src/mesh.rs b/codex-rs/tui/src/mesh.rs
+index c961ae0bd5..ebc5dcfd88 100644
+--- a/codex-rs/tui/src/mesh.rs
++++ b/codex-rs/tui/src/mesh.rs
+@@ -2,6 +2,150 @@
+ 
+ use codex_app_server_protocol::MeshThreadMetadata;
+ use codex_app_server_protocol::Thread;
++use serde_json::Value;
++use serde_json::json;
++
++pub(crate) const COMMAND_HELP: &str = "Mesh: /mesh join | leave | nodes | agents | inbox | status\n/send <session ID or unique name> <message>\n/spawn <node> <absolute directory> <name> [initial task]\nUse quotes around names or directories containing spaces.";
++
++pub(crate) fn commands_enabled() -> bool {
++    std::env::var("CODEX_MESH_ROUTER").is_ok_and(|value| value == "1")
++}
++
++pub(crate) fn parse_control(command: &str, text: &str) -> Result<(String, Value), String> {
++    let words =
++        shlex::split(text).ok_or_else(|| "Close the quoted Mesh command argument.".to_owned())?;
++    match command {
++        "mesh" => {
++            if words.len() > 1 {
++                return Err(COMMAND_HELP.to_owned());
++            }
++            let operation = match words.first().map(String::as_str).unwrap_or("status") {
++                "join" => "mesh_join",
++                "leave" => "mesh_leave",
++                "nodes" => "mesh_list_nodes",
++                "agents" => "mesh_list_agents",
++                "inbox" => "mesh_get_messages",
++                "status" => "mesh_get_status",
++                "whoami" => "mesh_whoami",
++                _ => return Err(COMMAND_HELP.to_owned()),
++            };
++            Ok((operation.to_owned(), json!({})))
++        }
++        "send" if words.len() >= 2 => Ok((
++            "mesh_send_message".to_owned(),
++            json!({
++                "recipient_session_id":words[0], "content":words[1..].join(" "),
++                "message_type":"message", "delivery_mode":"enqueue", "message_id":uuid::Uuid::new_v4().to_string()
++            }),
++        )),
++        "spawn" if words.len() >= 3 => {
++            let mut args = json!({"node_id":words[0],"cwd":words[1],"name":words[2],"request_id":uuid::Uuid::new_v4().to_string()});
++            if words.len() > 3 {
++                args["initial_task"] = json!(words[3..].join(" "));
++            }
++            Ok(("mesh_create_agent".to_owned(), args))
++        }
++        _ => Err(COMMAND_HELP.to_owned()),
++    }
++}
++
++pub(crate) fn control_summary(operation: &str, result: &Value) -> String {
++    let clean_value = |value: &Value| clean(value.as_str().unwrap_or("unknown"));
++    match operation {
++        "mesh_list_nodes" => {
++            let nodes = result.as_array().or_else(|| result["nodes"].as_array());
++            nodes
++                .map(|nodes| {
++                    nodes
++                        .iter()
++                        .map(|node| {
++                            format!(
++                                "{} · {} · {}",
++                                clean_value(&node["node_name"]),
++                                clean_value(&node["connection_status"]),
++                                clean_value(&node["node_id"])
++                            )
++                        })
++                        .collect::<Vec<_>>()
++                        .join("\n")
++                })
++                .filter(|text| !text.is_empty())
++                .unwrap_or_else(|| "No Mesh nodes found.".to_owned())
++        }
++        "mesh_list_agents" => {
++            let agents = result.as_array().or_else(|| result["agents"].as_array());
++            agents
++                .map(|agents| {
++                    agents
++                        .iter()
++                        .map(|agent| {
++                            format!(
++                                "{} · {} · {} · {}",
++                                clean_value(&agent["name"]),
++                                clean_value(&agent["node_name"]),
++                                clean_value(&agent["task_status"]),
++                                clean_value(&agent["session_id"])
++                            )
++                        })
++                        .collect::<Vec<_>>()
++                        .join("\n")
++                })
++                .filter(|text| !text.is_empty())
++                .unwrap_or_else(|| "No Mesh agents found.".to_owned())
++        }
++        "mesh_get_messages" => {
++            let messages = result.as_array().or_else(|| result["messages"].as_array());
++            messages
++                .map(|messages| {
++                    messages
++                        .iter()
++                        .map(|entry| {
++                            let message = entry.get("message").unwrap_or(entry);
++                            format!(
++                                "From {}: {}",
++                                clean_value(&message["sender_session_id"]),
++                                clean_value(&message["content"])
++                            )
++                        })
++                        .collect::<Vec<_>>()
++                        .join("\n")
++                })
++                .filter(|text| !text.is_empty())
++                .unwrap_or_else(|| "Your Mesh inbox is empty.".to_owned())
++        }
++        "mesh_join" => "This native session joined Mesh.".to_owned(),
++        "mesh_leave" => "This native session left Mesh.".to_owned(),
++        "mesh_send_message" => format!(
++            "Message accepted by Mesh: {}",
++            clean_value(&result["message"]["message_id"])
++        ),
++        "mesh_create_agent" => format!(
++            "Created Mesh agent {} on {}",
++            clean_value(&result["session_id"]),
++            clean_value(&result["agent"]["node_name"])
++        ),
++        "mesh_whoami" => format!(
++            "Session: {}\nNode: {}",
++            clean_value(&result["session_id"]),
++            clean_value(&result["node_name"])
++        ),
++        "mesh_get_status" => {
++            let nodes = result["nodes"].as_array();
++            let total = nodes.map_or(0, Vec::len);
++            let online = nodes.map_or(0, |nodes| {
++                nodes
++                    .iter()
++                    .filter(|node| node["connection_status"] == "online")
++                    .count()
++            });
++            format!(
++                "Mesh: {} agents · {online}/{total} nodes online",
++                result["agent_count"].as_u64().unwrap_or(0)
++            )
++        }
++        _ => "Mesh command completed.".to_owned(),
++    }
++}
+ 
+ pub(crate) fn metadata(thread: &Thread) -> Option<&MeshThreadMetadata> {
+     thread.extra.as_ref()?.mesh.as_ref()
+@@ -55,6 +199,27 @@ fn remote_project_label(mesh: &MeshThreadMetadata, cwd: &str) -> String {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn mesh_slash_commands_bind_arguments_without_sender_identity() {
++        let (operation, args) =
++            parse_control("send", "'peer name' hello from this session").unwrap();
++        assert_eq!(operation, "mesh_send_message");
++        assert_eq!(args["recipient_session_id"], "peer name");
++        assert_eq!(args["content"], "hello from this session");
++        assert!(args.get("session_id").is_none());
++        assert!(args.get("sender_session_id").is_none());
++        let (_, args) = parse_control(
++            "spawn",
++            "gpuplct '/data/my project' 'review task' inspect README",
++        )
++        .unwrap();
++        assert_eq!(args["cwd"], "/data/my project");
++        assert_eq!(args["name"], "review task");
++        assert_eq!(args["initial_task"], "inspect README");
++        assert!(parse_control("spawn", "gpuplct").is_err());
++        assert!(parse_control("mesh", "join unexpected").is_err());
++    }
++
+     fn node(home: &str) -> MeshThreadMetadata {
+         MeshThreadMetadata {
+             node_id: "gpu-node".into(),
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+index 443f26d8eb..134c58ff5e 100644
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -45,6 +45,9 @@ pub enum SlashCommand {
+     Voice,
+     Goal,
+     Agents,
++    Mesh,
++    Send,
++    Spawn,
+     Side,
+     Btw,
+     Copy,
+@@ -145,6 +148,9 @@ impl SlashCommand {
+             SlashCommand::Voice => "start or stop voice; use /voice settings to choose a voice",
+             SlashCommand::Goal => "set or view the goal for a long-running task",
+             SlashCommand::Agents => "open the agent command center",
++            SlashCommand::Mesh => "manage Mesh membership, nodes, agents and inbox",
++            SlashCommand::Send => "send a message to another Mesh agent",
++            SlashCommand::Spawn => "create an agent on a Mesh node",
+             SlashCommand::MultiAgents => "switch between this session's subagents",
+             SlashCommand::Side | SlashCommand::Btw => "start a side conversation",
+             SlashCommand::Permissions => "choose what Codex is allowed to do",
+@@ -176,6 +182,9 @@ impl SlashCommand {
+         matches!(
+             self,
+             SlashCommand::Review
++                | SlashCommand::Mesh
++                | SlashCommand::Send
++                | SlashCommand::Spawn
+                 | SlashCommand::Model
+                 | SlashCommand::Permissions
+                 | SlashCommand::Title
+@@ -278,6 +287,9 @@ impl SlashCommand {
+             | SlashCommand::MemoryDrop
+             | SlashCommand::MemoryUpdate => false,
+             SlashCommand::Diff
++            | SlashCommand::Mesh
++            | SlashCommand::Send
++            | SlashCommand::Spawn
+             | SlashCommand::Archive
+             | SlashCommand::Resume
+             | SlashCommand::Model
