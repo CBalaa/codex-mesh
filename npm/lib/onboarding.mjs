@@ -178,8 +178,8 @@ async function setup(o,context) {
         else {
           o.tokenFile=o.tokenFile||await rl.question('Node token FILE path (leave empty to reuse saved credential): ')||undefined;
           o.nodeId=o.nodeId||await rl.question(`Node UUID [${old?.nodeId||'from Hub credential'}]: `)||old?.nodeId;
-          const dir=await rl.question(`Allowed project directory [${old?.allowed?.join(', ')||process.cwd()}]: `);
-          if(!o.allowDirs.length)o.allowDirs=dir?[dir]:(old?.allowed||[process.cwd()]);
+          const dir=await rl.question(`Allowed project directory [${old?.allowed?.join(', ')||os.homedir()}]: `);
+          if(!o.allowDirs.length)o.allowDirs=dir?[dir]:(old?.allowed||[os.homedir()]);
         }
       }finally{rl.close();}
     }
@@ -200,7 +200,7 @@ async function setup(o,context) {
     const skipDaemonVersionCheck=daemonVersionPolicy(o,old||{});
     const d=daemon(codex,o.daemonSocket,skipDaemonVersionCheck);
     if(skipDaemonVersionCheck)console.error(`Daemon version check skipped by saved/explicit policy (${d.version||"unknown"}); runtime compatibility is not guaranteed.`);
-    const allowed=(o.allowDirs.length?o.allowDirs:old?.allowed||[]).map(p=>fs.realpathSync(path.resolve(p)));
+    const allowed=(o.allowDirs.length?o.allowDirs:old?.allowed||[os.homedir()]).map(p=>fs.realpathSync(path.resolve(p)));
     if(!allowed.length || allowed.some(p=>!fs.statSync(p).isDirectory()))throw new Error('At least one --allow-dir DIRECTORY is required');
     const service=o.service||old?.service||'systemd';if(!['systemd','process'].includes(service))throw new Error('--service must be systemd or process');
     if(service==='systemd')command('systemctl',['--user','show-environment']);
@@ -264,7 +264,7 @@ export function savedAgentArgs(args) {
 }
 export async function main(args,context) {
   const [action,...rest]=args;const o=options(rest);
-  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL --token-file FILE [--node-id UUID] --allow-dir DIR...\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE]\n      [--skip-daemon-version-check | --check-daemon-version]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nCredentials are FILE paths only; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nDaemon version policy is saved; skip only bypasses version gating, never socket security or runtime checks.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; no install hooks restart services.`);return;}
+  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL --token-file FILE [--node-id UUID] [--allow-dir DIR...]\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE]\n      [--skip-daemon-version-check | --check-daemon-version]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nCredentials are FILE paths only; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nAllowed directories default to your home directory on first setup; saved directories and explicit --allow-dir take precedence.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nDaemon version policy is saved; skip only bypasses version gating, never socket security or runtime checks.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; no install hooks restart services.`);return;}
   if(action==='setup')return setup(o,context);
   const root=home();const file=path.join(root,'installation.json');let checks;
   if(fs.existsSync(file)){try{checks=await inspect(json(file),context);}catch{checks=[{name:'configuration',ok:false,fix:'Saved installation configuration is incomplete/invalid; rerun setup with explicit options after preserving its private runtime state.'}];}}

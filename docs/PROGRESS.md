@@ -580,3 +580,16 @@ previously tested archive SHA256
 `760cd2afbb7d37d07f5722d2b6006511d5bf8b3a94ec0e007a1fb8b86286a02f`.
 Immediate metadata lookup returned no matching version; public visibility and
 registry installation are being checked separately. No Git push occurred.
+
+## 2026-12-05 — default allowlist uses user home
+
+At the operator's request, first-time interactive setup now displays the current
+user home directory instead of the launch working directory. Blank input uses
+that home directory. Non-interactive setup without --allow-dir also defaults to
+home. Explicit --allow-dir and saved repeat-setup directories retain precedence;
+canonical path validation is unchanged. No live configuration was changed and no
+npm artifact was repacked/published for this source-only change.
+
+Validation: Node syntax check and 8 existing npm tests passed; cargo fmt,
+all-target locked Clippy with warnings denied, and workspace tests passed
+(45 passed, 1 conditionally ignored). No new live setup was performed.

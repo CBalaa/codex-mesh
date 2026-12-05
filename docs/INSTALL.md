@@ -217,5 +217,9 @@ skipped version check explicitly. Re-enable the default with
 setup; they are mutually exclusive. Only the version gate is bypassed: running
 daemon discovery, private owned socket checks, actual Node startup/connectivity,
 MCP and all sandbox/approval rules still apply. This does not certify 0.172.0
-native queue/steer compatibility. Use an actual project allowlist rather than
-accepting Downloads unless that is the intended workspace.
+native queue/steer compatibility.
+
+First-time setup defaults the allowed directory to the current user home (`~`),
+in both interactive and non-interactive modes. Saved allowlists remain unchanged
+on repeat setup; explicit `--allow-dir` values override them. This includes home
+subdirectories. Use explicit project directories when a narrower scope is wanted.
