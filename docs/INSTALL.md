@@ -5,8 +5,8 @@ Release version: **0.2.0** (npm, Rust binary and Skill metadata).
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-Local tarball installation works before publication; registry installation below
-requires a successful publication. The unrelated unscoped `codex-mesh` package
+Version 0.2.0 is published and publicly visible; registry global installation and
+npx version execution have been verified. The unrelated unscoped `codex-mesh` package
 is not this implementation.
 
 ## Supported runtime
@@ -19,7 +19,7 @@ libgcc); consumers need no Rust/compiler/source tree. Ordinary Codex daemon
 0.173.x/0.174.x is the checked compatibility range; 0.174.0 is the real npm
 acceptance target. The daemon must already be running and normally authenticated.
 
-After publication under an authorized name, the intended command is:
+Install the published release:
 
 ```sh
 npm install -g @balababa/codex-mesh@0.2.0
@@ -27,7 +27,7 @@ codex-mesh setup
 codex-mesh doctor
 ```
 
-Until publication, use the tested local artifact instead:
+For offline/local distribution, use the tested artifact instead:
 
 ```sh
 npm install -g /absolute/path/balababa-codex-mesh-0.2.0.tgz

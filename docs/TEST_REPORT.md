@@ -928,3 +928,15 @@ returned HTTP 404 during the immediate follow-up window, including cache-busting
 and version-specific requests. Publication was accepted; public visibility and
 installation from registry are not yet verified. Local global/npx tarball checks
 above passed. No Git push occurred.
+
+## 2026-12-05 — public npm availability confirmed
+
+Public registry metadata now returns `@balababa/codex-mesh@0.2.0`, latest 0.2.0,
+SHA1 `fa12a68b7d67c33862c8b4b4a9a5862ff2f5adfa`, matching the published archive.
+Actual registry installation into an isolated global prefix executes
+`codex-mesh 0.2.0`. Registry npm exec with a fresh cache and independent working
+directory also executes 0.2.0. An initial npx check inside this source repository
+resolved the existing PATH 0.1.0 command (same package already present as the
+working project); it was not accepted as registry verification. Independent-dir
+retry passed. Existing daily binaries/configuration were not replaced. README
+and installation instructions now show the published registry command.

@@ -36,10 +36,10 @@ see [artifact exports](docs/ARTIFACTS.md).
 glibc >=2.35，Node.js >=24.19.0；其他平台会明确报错。
 
 npm 包名为 **`@balababa/codex-mesh`**，使用维护者个人 scope。
-正式发布前可安装本地产物；发布后可运行 `npm install -g @balababa/codex-mesh@0.2.0`：
+**0.2.0 已发布到 npm**，可直接安装：
 
 ```sh
-npm install -g /absolute/path/balababa-codex-mesh-0.2.0.tgz
+npm install -g @balababa/codex-mesh@0.2.0
 codex-mesh setup
 codex-mesh doctor
 codex
