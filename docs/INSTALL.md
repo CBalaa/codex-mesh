@@ -2,12 +2,12 @@
 
 Release version: **0.2.0** (npm, Rust binary and Skill metadata).
 
-The unscoped `codex-mesh` name already exists on npm (registry check December 5,
-2026 returned 0.1.0). This repository does not assert ownership of that package.
-The local packaging name is **`@codex-mesh-local/cli`**, an unpublished placeholder.
-Do not install the unrelated unscoped package expecting this implementation.
-A final npm account/scope must be authorized before publication. No publish or
-remote Release is needed to build and test the local tarball.
+The npm package name is **`@codex-mesh/cbalaa`**. npm rejects uppercase letters
+in new package names, so the requested product spelling CBalaa uses a lowercase
+registry identifier. A December 5, 2026 registry lookup returned E404 for this
+name; that does not establish scope ownership or publish permission. The package
+has not been published. Local tarball installation is available immediately.
+The unrelated unscoped `codex-mesh` package is not this implementation.
 
 ## Supported runtime
 
@@ -22,7 +22,7 @@ acceptance target. The daemon must already be running and normally authenticated
 After publication under an authorized name, the intended command is:
 
 ```sh
-npm install -g @codex-mesh-local/cli@0.2.0
+npm install -g @codex-mesh/cbalaa@0.2.0
 codex-mesh setup
 codex-mesh doctor
 ```
@@ -30,7 +30,7 @@ codex-mesh doctor
 Until publication, use the tested local artifact instead:
 
 ```sh
-npm install -g /absolute/path/codex-mesh-local-cli-0.2.0.tgz
+npm install -g /absolute/path/codex-mesh-cbalaa-0.2.0.tgz
 codex-mesh setup
 codex-mesh doctor
 ```
@@ -129,7 +129,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/codex-mesh-local-cli-0.2.0.tgz \
+npx --yes --package=/absolute/path/codex-mesh-cbalaa-0.2.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 

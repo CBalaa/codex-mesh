@@ -35,12 +35,11 @@ see [artifact exports](docs/ARTIFACTS.md).
 普通用户不需要 Rust、源码仓库或本地编译。目前已打包平台为 Linux x86_64、
 glibc >=2.35，Node.js >=24.19.0；其他平台会明确报错。
 
-npm 非作用域名 `codex-mesh` 已被占用。本次使用未发布占位名
-`@codex-mesh-local/cli` 完成本地打包验收，未宣称该 scope 的发布权限。
-在发布账号/最终名称授权前，安装本地产物：
+npm 包名为 **`@codex-mesh/cbalaa`**（npm 要求使用小写，对应产品名称 CBalaa）。
+当前尚未发布，scope 发布权限尚未验证；先安装本地产物：
 
 ```sh
-npm install -g /absolute/path/codex-mesh-local-cli-0.2.0.tgz
+npm install -g /absolute/path/codex-mesh-cbalaa-0.2.0.tgz
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -55,7 +54,7 @@ codex
 同一个本地 tarball 可用于 npx 按需启动 MCP：
 
 ```sh
-npx --yes --package=/absolute/path/codex-mesh-local-cli-0.2.0.tgz \
+npx --yes --package=/absolute/path/codex-mesh-cbalaa-0.2.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh/mcp.sock
 ```
 

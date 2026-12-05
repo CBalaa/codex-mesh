@@ -479,3 +479,15 @@ upgrades, no rollback across concurrent file stores/exactly-once claim. Process
 backend needs setup after reboot; systemd default requires a working user manager.
 Existing actual fleet remains its prior0.1 deployment;0.2 setup deliberately
 requires a matching0.2 Hub. It was not silently upgraded during isolation tests.
+
+## 2026-12-05 — requested npm package name
+
+Renamed the current package to `@codex-mesh/cbalaa@0.2.0` at the operator's request.
+The requested spelling `@codex-mesh/CBalaa` was explicitly rejected by npm because
+new package names cannot contain capital letters; the registry identifier uses
+lowercase. The lowercase lookup returned E404, which does not prove scope publish
+permission. No publication was attempted. Updated active README/install/Skill
+references, retaining prior acceptance names and digests as historical evidence.
+Rebuilt with npm pack and verified the renamed artifact through isolated global
+installation and npx; all four npm tests pass. Rust binary/version and runtime
+behavior are unchanged. See TEST_REPORT.md for the new artifact digest.

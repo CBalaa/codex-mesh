@@ -888,3 +888,19 @@ upgrade/reboot persistence acceptance. The changed-configuration guard and both
 service backends were exercised; future-version artifacts were not invented.
 All39 real checks are on one physical host with two logical nodes. Native daemon
 0.174.0 was actually exercised, not every patch in the guarded0.173/0.174 range.
+
+## 2026-12-05 — renamed package acceptance
+
+Current package: `@codex-mesh/cbalaa@0.2.0`. npm rejected the requested uppercase
+`@codex-mesh/CBalaa`; lowercase registry lookup returned E404 (not a claim of
+publish permission). No publish/push occurred. The preceding placeholder-package
+39-check real-model evidence and its digest remain historical, not relabelled as
+a run of this newly named archive.
+
+New artifact: `artifacts/npm/codex-mesh-cbalaa-0.2.0.tgz`, 5,672,781 bytes.
+SHA256: `2a8da736af8d49a0b854b310a636252f5f5a8d673b0658e59cb308f81288bbf9`.
+Actual npm pack, package metadata inspection, isolated global installation and
+local-tarball npx version execution passed. npm tests: 4 passed; whitespace check
+passed. Evidence: ignored `.mesh/npm-cbalaa-smoke.json`. This change only renames
+the package and updates documentation/Skill setup references; the Rust executable
+is unchanged. No additional model inference or fleet changes were needed.

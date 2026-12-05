@@ -27,9 +27,9 @@ installation. Doctor checks readiness without inference or enrollment.
 
 For an npm/npx MCP entry, first complete host setup, then use the exact authorized
 package version with `npx --yes --package=<package>@0.2.0 codex-mesh mcp --socket
-/private/mesh/mcp.sock`. The Node remains in stable managed storage. The local
-packaging name `@codex-mesh-local/cli` is an unpublished placeholder, not a claim
-of npm scope ownership. Do not install the unrelated unscoped `codex-mesh` package.
+/private/mesh/mcp.sock`. The Node remains in stable managed storage. The package
+name is `@codex-mesh/cbalaa` (currently unpublished; scope publish permission
+is not established by a registry lookup). Do not install the unrelated unscoped `codex-mesh` package.
 
 An existing unmanaged Mesh Skill/MCP registration must be migrated explicitly;
 setup refuses to overwrite it. A changed setup is deferred while sessions are
