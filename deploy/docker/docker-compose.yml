@@ -1,0 +1,80 @@
+# Codex Mesh Hub with in-container TLS termination.
+#
+# Hub listens on 127.0.0.1:9010 inside the container and is never reachable from
+# outside. Caddy shares the Hub container's network namespace to reach that
+# loopback address; because Docker forbids port publishing on a container that
+# shares a namespace, the 80/443 publications are declared on the hub service
+# (the namespace owner) while only Caddy listens on them.
+#
+#   cp .env.example .env      # then edit MESH_DOMAIN and ACME_EMAIL
+#   docker compose up -d --build
+#   docker compose exec hub codex-mesh credentials issue ...
+#
+# The image builds from this repository; no published registry image is used.
+services:
+  hub:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: codex-mesh-hub:local
+    restart: unless-stopped
+    environment:
+      # Optional explicit public origin; defaults to https://$MESH_DOMAIN below.
+      MESH_PUBLIC_URL: ${MESH_PUBLIC_URL:-}
+    volumes:
+      # SQLite database, credential digests and issued token files. Keep it private.
+      - hub-state:/var/lib/codex-mesh
+    # Docker refuses port publishing on a container that shares another container's
+    # network namespace, so the published ports belong to this namespace owner.
+    # Only Caddy listens on 80/443 here; Hub itself stays on 127.0.0.1:9010.
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    # Arguments only: the image entrypoint bootstraps the private credentials
+    # document on first start, then execs the unmodified Hub binary.
+    command:
+      - hub
+      - --bind
+      - "127.0.0.1:9010"
+      - --database
+      - /var/lib/codex-mesh/hub.sqlite
+      - --credentials
+      - /var/lib/codex-mesh/credentials.json
+      # Browser node enrollment needs the public HTTPS origin. Without it the
+      # Hub still serves API/WebSocket traffic; use --node-token-file on clients.
+      - --public-url
+      - "${MESH_PUBLIC_URL:-https://${MESH_DOMAIN}}"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/codex-mesh", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    # Share the Hub network namespace: Caddy reaches Hub on 127.0.0.1:9010 and
+    # is the only container that publishes a host port.
+    network_mode: service:hub
+    depends_on:
+      - hub
+    environment:
+      MESH_DOMAIN: ${MESH_DOMAIN:?set MESH_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  hub-state:
+  caddy-data:
+  caddy-config:

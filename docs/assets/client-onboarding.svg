@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 664" width="1200" height="664" role="img" aria-labelledby="onb-title onb-desc">
+  <title id="onb-title">客户端接入流程</title>
+  <desc id="onb-desc">在已装 Codex 的工作机器上，通过 npm 安装 codex-mesh，运行 setup 完成浏览器授权，安装后台 Node、MCP 与 Skill，最后在普通 codex 会话中显式加入 Mesh。</desc>
+  <defs>
+    <style>
+    .f { font-family: 'Outfit','PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC','Helvetica Neue',sans-serif; }
+    .mono { font-family: 'JetBrains Mono','SF Mono',Menlo,Consolas,'Liberation Mono',monospace; }
+    .t-title { font-size: 28px; font-weight: 600; fill: #14171e; letter-spacing: -0.01em; }
+    .t-sub { font-size: 15px; fill: #7c7a72; }
+    .t-num { font-size: 15px; font-weight: 700; fill: #ffffff; }
+    .t-step { font-size: 17px; font-weight: 600; fill: #14171e; }
+    .t-b { font-size: 13.5px; fill: #3a4256; }
+    .t-m { font-size: 12.5px; fill: #7c7a72; }
+    .t-code { font-size: 12.5px; fill: #2f6f5e; }
+    .t-code-warm { font-size: 12.5px; fill: #b0633a; }
+    .t-foot { font-size: 14px; font-weight: 600; fill: #14171e; }
+    .card { fill: #ffffff; stroke: #e9e3d6; stroke-width: 1; }
+    .pill { fill: #f7f5f0; stroke: #e9e3d6; }
+    .pill-teal { fill: #2f6f5e; fill-opacity: 0.07; stroke: #2f6f5e; stroke-opacity: 0.3; }
+    .num { fill: #2f6f5e; }
+    .num-warm { fill: #c97b3f; }
+    .line { stroke: #e9e3d6; stroke-width: 1; }
+    .rail { stroke: #d8d0bf; stroke-width: 1.5; stroke-dasharray: 4 5; fill: none; }
+    .dot-teal { fill: #2f6f5e; }
+</style>
+    <filter id="soft" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="5" flood-color="#14171e" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="664" rx="20" fill="#fbfaf7"/>
+
+  <text class="f t-title" x="56" y="62">客户端接入：五步加入集群</text>
+  <text class="f t-sub" x="56" y="92">前提：机器已安装并正常登录 Codex，Codex daemon 正在运行</text>
+
+  <!-- 竖直轨道 -->
+  <path class="rail" d="M84 176 V596"/>
+
+  <!-- 步骤 1 -->
+  <g filter="url(#soft)"><rect class="card" x="56" y="128" width="1088" height="96" rx="14"/></g>
+  <circle class="num" cx="84" cy="176" r="16"/>
+  <text class="f t-num" x="84" y="181" text-anchor="middle">1</text>
+  <text class="f t-step" x="120" y="168">安装 npm 包</text>
+  <text class="f t-m" x="120" y="190">预编译 Rust 二进制 + Skill，无需 Rust 或源码</text>
+  <rect class="pill" x="500" y="150" width="620" height="52" rx="10"/>
+  <text class="f mono t-code" x="520" y="172">npm install -g @balababa/codex-mesh@0.4.0</text>
+  <text class="f t-m" x="520" y="191">Linux x86_64 · glibc ≥ 2.35 · Node.js ≥ 24.19.0</text>
+
+  <!-- 步骤 2 -->
+  <g filter="url(#soft)"><rect class="card" x="56" y="240" width="1088" height="96" rx="14"/></g>
+  <circle class="num" cx="84" cy="288" r="16"/>
+  <text class="f t-num" x="84" y="293" text-anchor="middle">2</text>
+  <text class="f t-step" x="120" y="280">运行 setup，浏览器授权本机</text>
+  <text class="f t-m" x="120" y="302">终端打印授权链接与确认码，管理员在网页批准</text>
+  <rect class="pill" x="500" y="262" width="620" height="52" rx="10"/>
+  <text class="f mono t-code" x="520" y="284">codex-mesh setup</text>
+  <text class="f t-m" x="520" y="303">批准后本机获得独立节点凭据；管理 Token 不落到本机</text>
+
+  <!-- 步骤 3 -->
+  <g filter="url(#soft)"><rect class="card" x="56" y="352" width="1088" height="96" rx="14"/></g>
+  <circle class="num" cx="84" cy="400" r="16"/>
+  <text class="f t-num" x="84" y="405" text-anchor="middle">3</text>
+  <text class="f t-step" x="120" y="392">自检</text>
+  <text class="f t-m" x="120" y="414">不登记会话、不触发推理</text>
+  <rect class="pill" x="500" y="374" width="620" height="52" rx="10"/>
+  <text class="f mono t-code" x="520" y="396">codex-mesh doctor</text>
+  <text class="f t-m" x="520" y="415">检查版本、凭据、Hub 连通、daemon、Node、MCP、Skill</text>
+
+  <!-- 步骤 4 -->
+  <g filter="url(#soft)"><rect class="card" x="56" y="464" width="1088" height="96" rx="14"/></g>
+  <circle class="num-warm" cx="84" cy="512" r="16"/>
+  <text class="f t-num" x="84" y="517" text-anchor="middle">4</text>
+  <text class="f t-step" x="120" y="504">在普通 codex 里显式加入</text>
+  <text class="f t-m" x="120" y="526">只有这一步才登记当前会话</text>
+  <rect class="pill-teal" x="500" y="486" width="620" height="52" rx="10"/>
+  <text class="f t-b" x="520" y="508">在允许的项目目录打开 codex，输入：</text>
+  <text class="f mono t-code-warm" x="520" y="527">$codex-mesh 加入 Mesh</text>
+
+  <!-- 步骤 5 -->
+  <g filter="url(#soft)"><rect class="card" x="56" y="576" width="1088" height="60" rx="14"/></g>
+  <circle class="num-warm" cx="84" cy="606" r="16"/>
+  <text class="f t-num" x="84" y="611" text-anchor="middle">5</text>
+  <text class="f t-step" x="120" y="602">发现同伴、收发消息</text>
+  <text class="f t-m" x="120" y="622">用原生 session_id 寻址；请求消息可唤醒空闲同伴</text>
+  <text class="f t-m" x="500" y="602">日常仍用普通 codex，Mesh 只是可选能力</text>
+  <text class="f t-m" x="500" y="622">退出用 mesh_leave，原生会话与历史保留</text>
+</svg>

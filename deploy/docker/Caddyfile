@@ -1,0 +1,19 @@
+# TLS termination for the loopback-only Codex Mesh Hub.
+# MESH_DOMAIN and ACME_EMAIL come from docker-compose.yml / .env.
+{
+	email {$ACME_EMAIL}
+}
+
+{$MESH_DOMAIN} {
+	# No access-log directive: bearer credentials must never be logged.
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		-X-Powered-By
+	}
+
+	# Preserve /v1/... and /activate/* paths, Authorization headers and
+	# WebSocket upgrades. Do not add bearer tokens, wildcard CORS or publish 9010.
+	reverse_proxy 127.0.0.1:9010
+}

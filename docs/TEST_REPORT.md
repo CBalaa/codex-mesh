@@ -1240,3 +1240,62 @@ before approval and service installation. No new packaged model run, three-host
 acceptance, production deployment or native-history acceptance was performed for
 the merge. Earlier branch-specific results retain their original scope. No npm
 publication or Git push occurred.
+
+## 2026-12-05 — README rewrite and container deployment measurements
+
+Scope: `README.md`, `docs/assets/*.svg`, `deploy/docker/*`, `.dockerignore`.
+No Rust source change, so the workspace test suite is unchanged from the merged
+tree and was re-run only to confirm no regression.
+
+| Check | Measured result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed |
+| `cargo test --workspace --locked` | **53 passed, 0 failed, 1 conditionally ignored** |
+| README relative links | **21/21** targets exist on disk |
+| README subcommands vs real `--help` | Consistent (`hub`, `credentials`, `agents`, `mcp`, `node`, `setup`, `doctor`) |
+| SVG XML well-formedness | **3/3** parsed |
+| SVG visual inspection | Rendered at 2x via Playwright Chromium; two `server-docker.svg` defects found and fixed |
+
+### Container deployment, measured on this machine
+
+Environment: Docker Engine 29.7.2, Compose v5.4.0, host Linux x86_64 glibc 2.35.
+Image built from `deploy/docker/Dockerfile` with `rust:1.95.0-bookworm` and
+`debian:bookworm-slim`; no published registry image is used.
+
+| Check | Measured result |
+| --- | --- |
+| `docker build` | Passed; two-stage build, Hub runs as uid/gid 10001 with a 0700 state directory |
+| First-start credential bootstrap | `credentials issue` + `allow-node-enrollment` succeeded; token written to a 0600 file |
+| Hub loopback isolation | `netstat` inside the namespace shows only `127.0.0.1:9010` for the Hub |
+| Host access to Hub port 9010 | Refused (not published) |
+| `/health` through Caddy HTTPS | `{"protocol_version":1,"service":"codex-mesh","version":"0.4.0"}` |
+| Unauthenticated `/v1/node/check` | **401** |
+| Unauthenticated `/v1/rpc` | **401** |
+| Dashboard `/` and `/dashboard.js` | 200, correct content types |
+| Node credential issued by `credentials issue --role node` | `/v1/node/check` returned the matching `node_id` and `protocol_version: 1` |
+| Management token on node-only endpoint | **401** (role separation holds) |
+| Management `mesh.list_nodes` RPC | 200, returned the enrolled node |
+| Node WebSocket through the TLS proxy | `HTTP/1.1 101 Switching Protocols`, then a real `mesh.hello` reply with `capabilities`, `generation` and `heartbeat_interval_seconds` |
+
+### Limits of this verification
+
+* TLS used Caddy's internal CA on `localhost` with published loopback ports.
+  **No real public domain, DNS record, ACME certificate issuance or external
+  network path was tested.**
+* No multi-day run, no production traffic, no restart-recovery cycle of the
+  containerised Hub, and no backup/restore rehearsal of the `hub-state` volume.
+* The container Hub was exercised with a protocol-level Node WebSocket client
+  only. **No Codex daemon, model inference, native history, real Agent join or
+  peer message delivery was run through the container stack.**
+* Browser node enrollment (`/activate/*`, `/v1/enrollment/*`) was not
+  exercised in the container; only its unauthenticated rejection path and the
+  `can_enroll_nodes` grant issuance were confirmed.
+* Docker images `rust:1.95.0-bookworm`, `debian:bookworm-slim` and
+  `caddy:2-alpine` were pulled for this test. No image was pushed anywhere.
+* An ambient HTTP proxy on this host initially made loopback `curl` checks
+  fail with TLS/502 errors; `--noproxy` was required. This matches the
+  proxy-interference behaviour already recorded for Mesh clients and is a test
+  environment property, not a container defect.
+* No npm publication, Git push, remote deployment, installed-Codex change or
+  unrelated-service stop occurred.

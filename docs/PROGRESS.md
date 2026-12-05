@@ -763,3 +763,40 @@ daemon/model/native history; PTY setup stops before approval/service installatio
 Earlier branch-specific model/package evidence is not relabelled as a new merged
 model acceptance. No three-host run, npm publication, remote deployment or Git
 push was performed for this merge.
+
+## 2026-12-05 — README rewrite and container deployment option
+
+Read AGENTS.md, this progress log, ARCHITECTURE.md and the original objective
+before implementation. The user asked for three README changes: state clearly
+what Codex Mesh does with polished SVG diagrams, explain client installation and
+use, and explain server deployment with a container option in this repository.
+
+Rewrote `README.md` (Chinese, 316 lines) around those three goals and added
+three hand-written SVG diagrams under `docs/assets/`: `architecture.svg`,
+`client-onboarding.svg` and `server-docker.svg`. All three were rendered to
+PNG with the installed Playwright Chromium and visually inspected; two overlap
+defects in `server-docker.svg` (footer text collision, and a public-traffic
+arrow that wrongly pointed at the Hub container) were found and corrected before
+delivery. Every relative link in the README was checked to exist (21/21) and
+each referenced subcommand was compared against real `--help` output.
+
+Added a container deployment option under `deploy/docker/`:
+`Dockerfile`, `docker-compose.yml`, `Caddyfile`, `entrypoint.sh`,
+`.env.example`, plus a repository-root `.dockerignore`. Investigation of the
+existing source established four constraints that shaped the design: Hub refuses
+any non-loopback `--bind`; it refuses credential files readable by group/others;
+it refuses a credentials document with zero entries; and
+`crates/mesh/src/node.rs` embeds `docs/MESH_POLICY.md` through
+`include_str!`, making that file a build input. The shipped image therefore
+keeps Hub on container loopback `127.0.0.1:9010`, places Caddy in the same
+network namespace to terminate TLS, and bootstraps one management credential on
+first start using the real `credentials issue` command rather than a hand-written
+document. `network_mode: service:hub` cannot be combined with `ports`, so the
+80/443 publications are declared on the namespace owner (the hub service) while
+only Caddy listens on them.
+
+Measured container results are recorded in TEST_REPORT.md. No Rust source,
+protocol, Hub/Node behaviour, upstream patch or installed Codex was changed. No
+npm publication, Git push, remote deployment or production TLS deployment
+occurred; the container stack was verified only on loopback with Caddy's
+internal CA, not against a real public domain or ACME issuance.

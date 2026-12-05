@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620" role="img" aria-labelledby="srv-title srv-desc">
+  <title id="srv-title">服务端容器部署拓扑</title>
+  <desc id="srv-desc">Docker Compose 中 Hub 容器监听容器内 127.0.0.1:9010，Caddy 容器共享其网络命名空间并终止 TLS，只有 80/443 发布到宿主机；Node 从公网经 HTTPS 接入。</desc>
+  <defs>
+    <style>
+    .f { font-family: 'Outfit','PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC','Helvetica Neue',sans-serif; }
+    .mono { font-family: 'JetBrains Mono','SF Mono',Menlo,Consolas,'Liberation Mono',monospace; }
+    .t-title { font-size: 28px; font-weight: 600; fill: #14171e; letter-spacing: -0.01em; }
+    .t-sub { font-size: 15px; fill: #7c7a72; }
+    .t-h { font-size: 17px; font-weight: 600; fill: #14171e; }
+    .t-b { font-size: 13.5px; fill: #3a4256; }
+    .t-m { font-size: 12.5px; fill: #7c7a72; }
+    .t-code { font-size: 12.5px; fill: #2f6f5e; }
+    .t-warm { font-size: 12.5px; font-weight: 600; fill: #b0633a; }
+    .t-accent { font-size: 12.5px; font-weight: 600; fill: #2f6f5e; }
+    .t-foot { font-size: 14px; font-weight: 600; fill: #14171e; }
+    .card { fill: #ffffff; stroke: #e9e3d6; stroke-width: 1; }
+    .ns { fill: #f7f5f0; stroke: #d8d0bf; stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .pill-teal { fill: #2f6f5e; fill-opacity: 0.07; stroke: #2f6f5e; stroke-opacity: 0.32; }
+    .pill-warm { fill: #c97b3f; fill-opacity: 0.08; stroke: #c97b3f; stroke-opacity: 0.34; }
+    .pill { fill: #f7f5f0; stroke: #e9e3d6; }
+    .arrow { stroke: #b9ae98; stroke-width: 1.6; fill: none; }
+    .arrow-teal { stroke: #2f6f5e; stroke-width: 1.6; fill: none; stroke-opacity: 0.75; }
+    .line { stroke: #e9e3d6; stroke-width: 1; }
+    .dot-teal { fill: #2f6f5e; }
+    .dot-warm { fill: #c97b3f; }
+</style>
+    <filter id="soft" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="5" flood-color="#14171e" flood-opacity="0.06"/>
+    </filter>
+    <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="#b9ae98"/>
+    </marker>
+    <marker id="ah-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="#2f6f5e" fill-opacity="0.8"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="620" rx="20" fill="#fbfaf7"/>
+
+  <text class="f t-title" x="56" y="62">服务端容器部署：Hub 只监听回环，Caddy 终止 TLS</text>
+  <text class="f t-sub" x="56" y="92">docker compose up -d --build · 仅 80/443 对外，Hub 端口 9010 不发布</text>
+
+  <!-- 公网 Node -->
+  <g filter="url(#soft)"><rect class="card" x="56" y="196" width="230" height="190" rx="16"/></g>
+  <text class="f t-h" x="80" y="232">各工作机器</text>
+  <text class="f t-m" x="80" y="252">Mesh Node · 出站连接</text>
+  <rect class="pill-teal" x="80" y="272" width="182" height="44" rx="10"/>
+  <text class="f t-b" x="96" y="292">HTTPS / WSS</text>
+  <text class="f t-m" x="96" y="308">无需 SSH 隧道</text>
+  <text class="f t-m" x="80" y="344">凭据：每节点独立 Token</text>
+  <text class="f t-m" x="80" y="364">只发 SHA-256 摘要给 Hub</text>
+
+  <!-- 宿主机 -->
+  <g filter="url(#soft)"><rect class="card" x="352" y="150" width="792" height="330" rx="18"/></g>
+  <text class="f t-h" x="380" y="186">公网服务器（宿主机）· docker compose</text>
+  <text class="f t-m" x="380" y="206">不安装 Codex · 不登录模型 · 不做推理</text>
+
+  <rect class="pill-warm" x="1030" y="168" width="90" height="30" rx="8"/>
+  <text class="f t-warm" x="1075" y="188" text-anchor="middle">80 / 443</text>
+
+  <!-- 共享网络命名空间 -->
+  <rect class="ns" x="380" y="228" width="740" height="228" rx="14"/>
+  <text class="f t-m" x="400" y="252">共享网络命名空间（network_mode: service:hub）</text>
+
+  <g filter="url(#soft)"><rect class="card" x="400" y="270" width="300" height="164" rx="12"/></g>
+  <rect x="418" y="288" width="26" height="26" rx="7" fill="#2f6f5e" fill-opacity="0.12"/>
+  <path d="M426 298 h10 M426 302 h10 M426 306 h10" stroke="#2f6f5e" stroke-width="1.7" stroke-linecap="round"/>
+  <text class="f t-h" x="454" y="307">hub 容器</text>
+  <text class="f mono t-code" x="418" y="334">127.0.0.1:9010</text>
+  <text class="f t-m" x="418" y="354">仅回环 · 容器外不可达</text>
+  <circle class="dot-teal" cx="424" cy="378" r="3.5"/>
+  <text class="f t-b" x="436" y="383">认证 · 登记 · 路由 · 收件箱</text>
+  <circle class="dot-teal" cx="424" cy="404" r="3.5"/>
+  <text class="f t-b" x="436" y="409">网页管理面板 /</text>
+  <text class="f t-m" x="418" y="426">SQLite + 凭据摘要 → hub-state 卷</text>
+
+  <g filter="url(#soft)"><rect class="card" x="780" y="270" width="320" height="164" rx="12"/></g>
+  <rect x="798" y="288" width="26" height="26" rx="7" fill="#c97b3f" fill-opacity="0.12"/>
+  <path d="M806 301 a5 5 0 0 1 10 0 M806 301 v4 h10 v-4" stroke="#b0633a" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="f t-h" x="834" y="307">caddy 容器</text>
+  <text class="f t-m" x="798" y="334">自动申请证书 · 终止 TLS</text>
+  <circle class="dot-warm" cx="804" cy="358" r="3.5"/>
+  <text class="f t-b" x="816" y="363">保留 /v1/* 与 /activate/*</text>
+  <circle class="dot-warm" cx="804" cy="384" r="3.5"/>
+  <text class="f t-b" x="816" y="389">透传 WebSocket 升级</text>
+  <circle class="dot-warm" cx="804" cy="410" r="3.5"/>
+  <text class="f t-b" x="816" y="415">不记录访问日志（避免泄露凭据）</text>
+
+  <path class="arrow-teal" d="M780 352 H706" marker-end="url(#ah-teal)"/>
+  <text class="f t-m" x="743" y="342" text-anchor="middle">回环</text>
+
+  <path class="arrow-teal" d="M286 232 H316 V128 H940 V266" marker-end="url(#ah-teal)"/>
+  <text class="f t-m" x="628" y="120" text-anchor="middle">公网 HTTPS → Caddy（唯一入口）</text>
+
+  <!-- 底部要点 -->
+  <line class="line" x1="56" y1="520" x2="1144" y2="520"/>
+  <text class="f t-foot" x="56" y="558">首启自动签发管理凭据</text>
+  <text class="f t-m" x="56" y="582">entrypoint 用官方 credentials issue 签发</text>
+  <text class="f t-foot" x="430" y="558">端口隔离已实测</text>
+  <text class="f t-m" x="430" y="582">宿主机访问 9010 被拒绝，未认证返回 401</text>
+  <text class="f t-foot" x="834" y="558">升级保留数据卷</text>
+  <text class="f t-m" x="834" y="582">重建镜像不丢 SQLite 与凭据；先备份再升级</text>
+</svg>

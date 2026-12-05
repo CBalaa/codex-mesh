@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 740" width="1200" height="740" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Codex Mesh 架构总览</title>
+  <desc id="arch-desc">两台工作机器上的 Mesh Node 通过出站 WebSocket 连接公网服务器上的 Mesh Hub；Hub 负责认证、成员登记、消息路由与持久收件箱，不参与推理。</desc>
+  <defs>
+    <style>
+    .f { font-family: 'Outfit','PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC','Helvetica Neue',sans-serif; }
+    .mono { font-family: 'JetBrains Mono','SF Mono',Menlo,Consolas,'Liberation Mono',monospace; }
+    .t-title { font-size: 28px; font-weight: 600; fill: #14171e; letter-spacing: -0.01em; }
+    .t-sub { font-size: 15px; fill: #7c7a72; }
+    .t-h { font-size: 17px; font-weight: 600; fill: #14171e; }
+    .t-b { font-size: 13.5px; fill: #3a4256; }
+    .t-m { font-size: 12.5px; fill: #7c7a72; }
+    .t-mono { font-size: 12px; fill: #3a4256; }
+    .t-accent { font-size: 12.5px; font-weight: 600; fill: #2f6f5e; }
+    .t-warm { font-size: 12.5px; font-weight: 600; fill: #b0633a; }
+    .t-foot { font-size: 14px; font-weight: 600; fill: #14171e; }
+    .card { fill: #ffffff; stroke: #e9e3d6; stroke-width: 1; }
+    .card-hub { fill: #ffffff; stroke: #2f6f5e; stroke-width: 1.5; }
+    .card-host { fill: #fdfcfa; stroke: #e4dccb; stroke-width: 1; stroke-dasharray: 5 4; }
+    .pill-teal { fill: #2f6f5e; fill-opacity: 0.07; stroke: #2f6f5e; stroke-opacity: 0.32; }
+    .pill-warm { fill: #c97b3f; fill-opacity: 0.08; stroke: #c97b3f; stroke-opacity: 0.34; }
+    .chip { fill: #2f6f5e; fill-opacity: 0.1; stroke: #2f6f5e; stroke-opacity: 0.3; }
+    .line { stroke: #d8d0bf; stroke-width: 1.5; fill: none; }
+    .arrow { stroke: #b9ae98; stroke-width: 1.6; fill: none; }
+    .arrow-teal { stroke: #2f6f5e; stroke-width: 1.6; fill: none; stroke-opacity: 0.75; }
+    .dot-teal { fill: #2f6f5e; }
+    .dot-warm { fill: #c97b3f; }
+</style>
+    <filter id="soft" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="5" flood-color="#14171e" flood-opacity="0.06"/>
+    </filter>
+    <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="#b9ae98"/>
+    </marker>
+    <marker id="ah-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="#2f6f5e" fill-opacity="0.8"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="740" rx="20" fill="#fbfaf7"/>
+
+  <text class="f t-title" x="56" y="62">Codex Mesh 架构总览</text>
+  <text class="f t-sub" x="56" y="92">让分散在不同机器上的原生 Codex 会话互相发现、通信与协作</text>
+
+  <!-- 机器 A -->
+  <g filter="url(#soft)">
+    <rect class="card" x="56" y="150" width="310" height="420" rx="16"/>
+  </g>
+  <rect x="76" y="170" width="28" height="28" rx="8" fill="#c97b3f" fill-opacity="0.12"/>
+  <path d="M84 180 l5 4 l-5 4 M91 190 h6" stroke="#b0633a" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="f t-h" x="114" y="188">机器 A · ascend</text>
+  <text class="f t-m" x="114" y="208">工作机器 · 已装 Codex</text>
+
+  <rect class="pill-teal" x="76" y="230" width="270" height="54" rx="10"/>
+  <text class="f t-b" x="92" y="253">Mesh Node（后台常驻）</text>
+  <text class="f t-m" x="92" y="272">连本机 Codex daemon · 出站连 Hub</text>
+
+  <rect class="pill-warm" x="76" y="294" width="270" height="46" rx="10"/>
+  <text class="f t-b" x="92" y="315">原生 Codex daemon</text>
+  <text class="f t-m" x="92" y="332">会话历史 · 模型 · 审批 · 执行</text>
+
+  <text class="f t-m" x="76" y="366">显式加入的 Agent（原生 Thread ID）</text>
+  <rect class="pill-warm" x="76" y="378" width="270" height="50" rx="10"/>
+  <circle class="dot-warm" cx="92" cy="403" r="4"/>
+  <text class="f t-b" x="104" y="399">修 bug 的 Agent</text>
+  <text class="f mono t-mono" x="104" y="417">019a3f2c…c7d2</text>
+  <rect class="pill-warm" x="76" y="436" width="270" height="50" rx="10"/>
+  <circle class="dot-warm" cx="92" cy="461" r="4"/>
+  <text class="f t-b" x="104" y="457">写文档的 Agent</text>
+  <text class="f mono t-mono" x="104" y="475">019b81e7…40ae</text>
+
+  <text class="f t-m" x="76" y="514">普通 codex 经 Mesh MCP + Skill 调用</text>
+  <text class="f t-m" x="76" y="534">未加入的会话不对外展示</text>
+
+  <!-- Hub -->
+  <g filter="url(#soft)">
+    <rect class="card-hub" x="470" y="200" width="260" height="320" rx="16"/>
+  </g>
+  <rect x="490" y="220" width="28" height="28" rx="8" fill="#2f6f5e" fill-opacity="0.12"/>
+  <path d="M498 231 h12 M498 234 h12 M498 237 h12" stroke="#2f6f5e" stroke-width="1.8" stroke-linecap="round"/>
+  <text class="f t-h" x="528" y="240">Mesh Hub</text>
+  <text class="f t-m" x="528" y="260">公网服务器 · ali</text>
+
+  <circle class="dot-teal" cx="500" cy="296" r="3.5"/>
+  <text class="f t-b" x="514" y="301">每节点独立凭据认证</text>
+  <circle class="dot-teal" cx="500" cy="328" r="3.5"/>
+  <text class="f t-b" x="514" y="333">显式成员登记</text>
+  <circle class="dot-teal" cx="500" cy="360" r="3.5"/>
+  <text class="f t-b" x="514" y="365">消息路由与去重</text>
+  <circle class="dot-teal" cx="500" cy="392" r="3.5"/>
+  <text class="f t-b" x="514" y="397">SQLite 持久收件箱</text>
+  <circle class="dot-teal" cx="500" cy="424" r="3.5"/>
+  <text class="f t-b" x="514" y="429">网页管理面板 /</text>
+
+  <line class="line" x1="490" y1="452" x2="710" y2="452"/>
+  <text class="f t-accent" x="490" y="476">不做推理 · 不调度任务</text>
+  <text class="f t-m" x="490" y="496">不保存 Codex 登录凭据</text>
+
+  <!-- 机器 B -->
+  <g filter="url(#soft)">
+    <rect class="card" x="834" y="150" width="310" height="420" rx="16"/>
+  </g>
+  <rect x="854" y="170" width="28" height="28" rx="8" fill="#c97b3f" fill-opacity="0.12"/>
+  <path d="M862 180 l5 4 l-5 4 M869 190 h6" stroke="#b0633a" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="f t-h" x="892" y="188">机器 B · gpuplct</text>
+  <text class="f t-m" x="892" y="208">工作机器 · 已装 Codex</text>
+
+  <rect class="pill-teal" x="854" y="230" width="270" height="54" rx="10"/>
+  <text class="f t-b" x="870" y="253">Mesh Node（后台常驻）</text>
+  <text class="f t-m" x="870" y="272">连本机 Codex daemon · 出站连 Hub</text>
+
+  <rect class="pill-warm" x="854" y="294" width="270" height="46" rx="10"/>
+  <text class="f t-b" x="870" y="315">原生 Codex daemon</text>
+  <text class="f t-m" x="870" y="332">会话历史 · 模型 · 审批 · 执行</text>
+
+  <text class="f t-m" x="854" y="366">显式加入的 Agent（原生 Thread ID）</text>
+  <rect class="pill-warm" x="854" y="378" width="270" height="50" rx="10"/>
+  <circle class="dot-warm" cx="870" cy="403" r="4"/>
+  <text class="f t-b" x="882" y="399">跑测试的 Agent</text>
+  <text class="f mono t-mono" x="882" y="417">019c55a1…9be1</text>
+  <rect class="pill-warm" x="854" y="436" width="270" height="50" rx="10"/>
+  <circle class="dot-warm" cx="870" cy="461" r="4"/>
+  <text class="f t-b" x="882" y="457">审查代码的 Agent</text>
+  <text class="f mono t-mono" x="882" y="475">019d07b4…11f4</text>
+
+  <text class="f t-m" x="854" y="514">普通 codex 经 Mesh MCP + Skill 调用</text>
+  <text class="f t-m" x="854" y="534">未加入的会话不对外展示</text>
+
+  <!-- 连接 -->
+  <path class="arrow-teal" d="M366 360 H462" marker-end="url(#ah-teal)"/>
+  <text class="f t-m" x="418" y="346" text-anchor="middle">WSS / SSH 隧道</text>
+  <text class="f t-m" x="418" y="382" text-anchor="middle">出站连接</text>
+
+  <path class="arrow-teal" d="M834 360 H738" marker-end="url(#ah-teal)"/>
+  <text class="f t-m" x="782" y="346" text-anchor="middle">WSS / SSH 隧道</text>
+  <text class="f t-m" x="782" y="382" text-anchor="middle">出站连接</text>
+
+  <!-- 底部三原则 -->
+  <line class="line" x1="56" y1="612" x2="1144" y2="612"/>
+  <text class="f t-foot" x="56" y="650">无主（Masterless）</text>
+  <text class="f t-m" x="56" y="674">所有 Agent 地位平等，Hub 只是基础设施</text>
+  <text class="f t-foot" x="430" y="650">会话原生（Session-native）</text>
+  <text class="f t-m" x="430" y="674">原生 Thread ID 是唯一 Agent 身份，重命名不改变它</text>
+  <text class="f t-foot" x="834" y="650">本地优先（Local-first）</text>
+  <text class="f t-m" x="834" y="674">Hub 不可用时，本地 Codex 照常工作</text>
+</svg>

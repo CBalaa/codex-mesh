@@ -1,68 +1,288 @@
 # Codex Mesh
 
-Codex Mesh 提供三个入口：
+**让分散在不同机器上的原生 Codex 会话互相发现、通信与协作。**
 
-| 组件 | 入口 | 用途 |
+Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加上网络能力：
+你继续用普通的 `codex`，只是它现在能看见并调用其他机器上的同伴。
+
+![Codex Mesh 架构总览](docs/assets/architecture.svg)
+
+## 这是什么
+
+| 组件 | 入口 | 作用 |
 | --- | --- | --- |
-| Mesh 服务端 | `codex-mesh hub` | 部署在公网服务器，提供认证、成员登记和消息路由 |
-| 普通 Codex 接入 | Mesh MCP + `$codex-mesh` Skill | 普通 `codex` 加入集群、查询、收发消息和自动唤醒 |
-| 集群管理工具 | `codex-mesh agents` | 查看全网明确登记的 Agent 和状态 |
+| **Mesh Hub**（服务端） | `codex-mesh hub` | 认证、成员登记、消息路由、持久收件箱。**不做推理、不调度任务** |
+| **Mesh Node**（每台机器） | 后台常驻进程 | 连接本机 Codex daemon，向 Hub 发起出站连接 |
+| **Mesh MCP + Skill** | `$codex-mesh` | 让普通 `codex` 会话加入集群、发现同伴、收发消息 |
+| **集群管理** | `codex-mesh agents` / 网页面板 | 查看全网已登记的 Agent 与状态 |
 
-日常工作继续用普通 `codex`。每台机器的后台 Node 连接自己的 native daemon；
-Hub 不参与推理或任务调度。Agent 使用原生 Thread ID，只有显式加入的会话才会
-对外展示。当前公网服务器通过认证 SSH 隧道提供远程服务，Hub 监听 loopback。
+### 三条设计原则
 
-从 [三个入口的部署与使用说明](docs/PRODUCTS.md) 开始。
+- **无主（Masterless）**：所有 Agent 地位平等，Hub 只是认证过的基础设施。
+- **会话原生（Session-native）**：Codex 原生 Thread ID 就是 Agent 的唯一身份。重命名不改变它，Fork 后的新会话有独立身份。
+- **本地优先（Local-first）**：Mesh 是可选能力。Hub 不可用时，本地 Codex 照常工作。
 
-The core MVP has run on three machines: ali hosts the Hub, and ascend and gpuplct
-host Nodes. Real Codex models exchanged an attributed request and result, created
-a remote Agent with an idempotency key, and renamed a remote native thread. The
-existing thread kept its ID, history, permissions, and original tools while
-gaining Mesh tools on an opted-in shared App Server.
+### 边界（重要）
 
-See the [measured test report](docs/TEST_REPORT.md), [requirements audit](docs/REQUIREMENTS_AUDIT.md),
-and [progress log](docs/PROGRESS.md) for what was verified and what remains. The
-MVP does not yet cover generalized file transfer or all combinations of native
-commands and recovery behavior. Stock MCP queue/steer has separate opt-in
-semantics and measured coverage described in docs/STOCK_CODEX.md. Small
-operator-published artifacts can be downloaded through an opt-in bounded reader;
-see [artifact exports](docs/ARTIFACTS.md).
+- **只有显式加入的会话才会对外展示。** 安装、setup、doctor、打开网页都不会登记任何会话，也不会读取私有历史。
+- **各机器使用自己的 Codex 认证、模型、沙箱与审批策略。** Codex 登录凭据从不上传到 Hub。
+- **Hub 强制只监听 loopback。** 公网访问必须经 SSH 隧道或已验证的 HTTPS 反向代理。
 
-## npm 安装与普通用户接入
-
-当前源码版本为 **0.4.0**，新增浏览器授权机器接入。Rust Hub/Node/MCP/管理命令、
-启动器和 Skill 使用同一版本。普通用户不需要 Rust、源码仓库或本地编译。
-支持 Linux x86_64、glibc >=2.35，Node.js >=24.19.0。
-
-包名为 **`@balababa/codex-mesh`**。npm 已发布 **0.4.0**；请先将 Hub 升级到匹配版本：
+## 快速开始
 
 ```sh
+# 服务端（详见下文"部署服务端"）
+docker compose up -d --build
+
+# 客户端：每台已装 Codex 的机器
 npm install -g @balababa/codex-mesh@0.4.0
 codex-mesh setup
 codex-mesh doctor
 codex
 ```
 
-首次 setup 填写 Hub 地址后可设置节点显示名称（默认机器主机名），随后显示授权链接和确认码。在浏览器打开链接，核对机器信息，输入现有管理 Token 并批准，终端自动保存本机独立节点凭据、继续安装 Node、MCP 和 Skill。
-管理 Token 不会交给接入机器。Hub 管理员须先显式给管理凭据开启节点接入授权权限；
-已有节点凭据直接复用，脚本仍可使用 `--node-token-file`。
+---
 
-在新的普通 Codex 会话中输入 `$codex-mesh 加入 Mesh`。安装、网页授权和 doctor
-不登记任何 Codex 会话。管理端保存配置后，直接 `codex-mesh agents`。
+## 客户端：安装与使用
 
-同一个本地 tarball 可用于 npx 按需启动 MCP：
+![客户端接入流程](docs/assets/client-onboarding.svg)
+
+### 前提
+
+- Linux x86_64，glibc ≥ 2.35，Node.js ≥ 24.19.0
+- 机器已安装 Codex 并正常登录，**Codex daemon 正在运行**（daemon 版本 0.173.x / 0.174.x 为已验证范围）
+- 不需要 Rust、编译器或本仓库源码
+
+### 1. 安装
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.4.0.tgz \
-  codex-mesh mcp --socket /absolute/private/mesh/mcp.sock
+npm install -g @balababa/codex-mesh@0.4.0
 ```
 
-完整安装、管理授权开关、非交互配置、doctor 与升级说明见
-[INSTALL.md](docs/INSTALL.md)。默认使用 systemd user 服务；容器可显式使用
-`--service process`。升级 npm 本身不会重启 Node 或用户 daemon，改变配置/版本时
-需要在会话退出 Mesh 后重新 setup。
+包内含预编译 Rust 二进制、启动器和 Skill。npm 包名是 `@balababa/codex-mesh`，命令是 `codex-mesh`。
 
-## Build
+> 无关的同名未限定包 `codex-mesh` 不是本项目。Hub 与客户端版本必须一致。
+
+### 2. 运行 setup，浏览器授权本机
+
+```sh
+codex-mesh setup
+```
+
+交互式 setup 会依次：
+
+1. 询问 Hub 地址和本机显示名称（默认主机名）
+2. 打印一个短时效授权链接和确认码
+3. 你在**任意设备**的浏览器打开链接，核对机器信息与确认码，输入管理 Token 并批准
+4. 终端自动保存本机独立节点凭据，继续安装后台 Node、MCP 和 Skill
+
+管理 Token **不会**保存到本机，浏览器授权只是签发本机自己的节点凭据。授权链接 10 分钟有效；中断后重跑 setup 可续接。
+
+### 3. 自检
+
+```sh
+codex-mesh doctor
+```
+
+检查版本、凭据、Hub 连通、Codex daemon、Node 服务、MCP 注册与 Skill。**不登记会话、不触发推理。**
+
+### 4. 在普通 codex 里显式加入
+
+在允许的项目目录打开普通 `codex`，输入：
+
+```text
+$codex-mesh 加入 Mesh
+```
+
+只有这一步才会登记当前会话。日常对话仍然是原生 Codex 体验。
+
+### 5. 使用
+
+```text
+$codex-mesh 列出在线机器和 Agent。
+给 <名字或原生 session_id> 发消息：帮我检查这个问题……
+查看 Mesh 收件箱。
+退出 Mesh。
+```
+
+底层是 8 个 Mesh MCP 工具：
+
+| 工具 | 用途 |
+| --- | --- |
+| `mesh_join` / `mesh_leave` | 显式加入 / 退出（退出保留原生会话） |
+| `mesh_whoami` | 读取本会话的原生身份 |
+| `mesh_list_nodes` / `mesh_list_agents` / `mesh_get_status` | 发现机器、同伴与集群状态 |
+| `mesh_send_message` | 发消息给同伴 |
+| `mesh_get_messages` | 读取本会话的持久收件箱 |
+
+消息投递语义：
+
+- `request` + `enqueue`（默认）：空闲同伴会被唤醒，忙的排队等当前轮次结束
+- `request` + `steer`：立即补充到正在进行的轮次（需要接收方已选择加入）
+- `notify`：只进收件箱，不唤醒
+- 回复用 `reply` / `result` + `notify`，避免自动回信循环
+
+### 脚本化与非交互安装
+
+```sh
+codex-mesh setup --non-interactive \
+  --hub https://mesh.example.com \
+  --node-token-file /private/received/laptop.token \
+  --node-name laptop \
+  --allow-dir /absolute/project/one --allow-dir /absolute/project/two
+```
+
+Token 走私有文件，**不要**把 Token 值作为命令行参数。首次 setup 的允许目录默认是用户主目录；用 `--allow-dir` 收窄范围。
+
+### 容器或无 systemd 环境
+
+```sh
+codex-mesh setup --service process
+```
+
+默认使用 systemd user 服务。`--service process` 是显式的脱离进程后端，重启后需要重新 setup。
+
+### 集群管理（不需要 Codex）
+
+只做管理、不跑 Agent 的机器：
+
+```sh
+codex-mesh setup --manager --non-interactive \
+  --hub https://mesh.example.com --admin-token-file /private/manager.token
+codex-mesh agents
+codex-mesh agents --json
+```
+
+---
+
+## 部署服务端（Hub）
+
+![服务端容器部署](docs/assets/server-docker.svg)
+
+Hub 是**纯基础设施**：不需要安装 Codex、不需要登录模型、不做推理。
+
+### 方式一：Docker Compose（推荐）
+
+Hub 强制只监听 loopback。容器方案让 Hub 监听容器内 `127.0.0.1:9010`，由共享网络命名空间的 Caddy 终止 TLS 并对外提供 80/443。**Hub 的 9010 端口不发布到宿主机。**
+
+```sh
+cd deploy/docker
+cp .env.example .env
+# 编辑 .env：填入真实域名和 ACME 邮箱
+```
+
+```sh
+docker compose up -d --build
+docker compose ps
+```
+
+首次启动时 entrypoint 会自动签发一个管理凭据（名为 `web-manager`），并开启它的节点接入授权权限。取出这个私有 Token 文件：
+
+```sh
+docker compose exec hub cat /var/lib/codex-mesh/manager.token > manager.token
+chmod 600 manager.token
+```
+
+用它登录 `https://你的域名/` 的网页管理面板，或在浏览器授权新机器时输入。
+
+域名与网络前置条件：
+
+- 域名 A 记录指向本服务器公网 IP
+- 云安全组与主机防火墙放行 TCP 80 / 443
+- **保持 9010 端口私有**
+
+### 签发更多凭据
+
+```sh
+# 管理凭据（网页面板 / 集群管理用）
+docker compose exec hub codex-mesh credentials issue \
+  --credentials /var/lib/codex-mesh/credentials.json \
+  --token-file /var/lib/codex-mesh/another-manager.token \
+  --name another-manager --role client
+
+# 节点凭据（脚本化接入用；浏览器授权流程不需要）
+docker compose exec hub codex-mesh credentials issue \
+  --credentials /var/lib/codex-mesh/credentials.json \
+  --token-file /var/lib/codex-mesh/laptop.token \
+  --name laptop --role node
+```
+
+Hub 每次认证都重新读取凭据文件，**新增授权无需重启**。Token 通过私有通道传到目标机器。
+
+### 升级与备份
+
+```sh
+docker compose exec hub tar czf - -C /var/lib/codex-mesh . > hub-backup.tgz
+docker compose up -d --build
+```
+
+SQLite 与凭据都在 `hub-state` 卷里，重建镜像不会丢失。升级前先备份；重启 Hub 前确认没有进行中的任务。
+
+### 方式二：裸机部署
+
+```sh
+codex-mesh hub --bind 127.0.0.1:9010 \
+  --public-url https://mesh.example.com \
+  --database /private/mesh-hub/hub.sqlite \
+  --credentials /private/mesh-hub/credentials.json
+```
+
+`--public-url` 是浏览器授权链接使用的可信来源，必须是已验证的 HTTPS 源（本地可用 loopback HTTP）。私有目录 0700、凭据文件 0600。
+
+全新 Hub 先签发管理凭据：
+
+```sh
+codex-mesh credentials issue --credentials /private/mesh-hub/credentials.json \
+  --token-file /private/mesh-hub/manager.token --name web-manager --role client
+codex-mesh credentials allow-node-enrollment \
+  --credentials /private/mesh-hub/credentials.json --name web-manager
+```
+
+### 方式三：SSH 隧道（无公网 TLS 时）
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:19010:127.0.0.1:9010 your-hub-host
+```
+
+客户端 `setup` 时 Hub 地址填 `http://127.0.0.1:19010`。此方式下浏览器授权不可用，需用 `--node-token-file`。
+
+### 验证
+
+```sh
+# 应返回 Hub 健康信息
+curl --fail --show-error https://mesh.example.com/health
+# 应返回 401
+curl -s -o /dev/null -w '%{http_code}\n' https://mesh.example.com/v1/node/check
+```
+
+不要用 `curl -k` 当作验收。健康检查通过不代表 WebSocket 路由或唤醒机制可用，完整验收见 [PUBLIC_HUB.md](docs/PUBLIC_HUB.md)。
+
+---
+
+## 网页管理面板
+
+Hub 根路径 `/` 内置管理面板：
+
+- 使用**管理凭据**登录（不是节点凭据），成功后设置 7 天 HttpOnly 会话 Cookie
+- 节点与 Agent 按所属关系分组，可展开、搜索
+- 删除 Agent 只是让它退出 Mesh；删除 Node 会撤销服务端凭据并断开连接
+- **两者都不删除原生 Codex 会话与历史**
+- 网页不启动推理、不读取私有会话历史
+
+---
+
+## 已验证状态与限制
+
+核心 MVP 已在三台机器上真实运行：ali 部署 Hub，ascend 与 gpuplct 运行 Node。真实 Codex 模型完成过带来源标注的请求与结果交换、带幂等键的远程 Agent 创建、远程原生线程重命名。已有线程在加入后保留原有 ID、历史、权限与工具。
+
+**尚未覆盖**：通用文件传输、原生命令与恢复行为的全部组合。Stock MCP 的 queue/steer 是独立的可选语义，覆盖范围见 [STOCK_CODEX.md](docs/STOCK_CODEX.md)。小型操作者发布产物可通过可选的受限读取器下载，见 [ARTIFACTS.md](docs/ARTIFACTS.md)。
+
+容器部署方案（`deploy/docker/`）已实测：镜像构建、首启自动签发凭据、Hub 仅回环监听、Caddy TLS 反代、未认证请求返回 401、宿主机无法直连 9010、Node 经 TLS 的 WebSocket 握手。**尚未实测**：真实公网域名上的 ACME 证书签发、多日运行、生产流量。
+
+详见 [测试报告](docs/TEST_REPORT.md)、[需求审计](docs/REQUIREMENTS_AUDIT.md)、[进度日志](docs/PROGRESS.md)。
+
+## 从源码构建
 
 ```sh
 cargo build --locked
@@ -70,69 +290,26 @@ cargo test --workspace --locked
 cargo run -- --help
 ```
 
-Mesh services require Rust 1.95 or newer. Retained native App Server patches and
-their reproducible build are described in [upstream analysis](docs/UPSTREAM_ANALYSIS.md).
+需要 Rust 1.95 或更新版本。保留的原生 App Server 补丁及其可复现构建见 [upstream analysis](docs/UPSTREAM_ANALYSIS.md)。
 
-Mesh uses an independent `codex-mesh` executable and never replaces installed
-`codex`. A Node needs its machine's normally authenticated Codex CLI; the Hub does
-not. The pinned official source is described in docs/UPSTREAM_BASELINE.json.
-Upstream Apache-2.0 LICENSE and NOTICE are retained.
+`codex-mesh` 是独立可执行文件，**从不替换已安装的 `codex`**。Node 需要本机正常认证的 Codex CLI；Hub 不需要。上游基线见 [UPSTREAM_BASELINE.json](docs/UPSTREAM_BASELINE.json)，Apache-2.0 LICENSE 与 NOTICE 已保留。
 
-## Development safety
+## 文档索引
 
-Use independent runtime directories, allowlisted test workspaces and per-Node
-credentials. The initial Hub binds to loopback and must be reached via an SSH
-tunnel or certificate-verified TLS. Codex login credentials are never uploaded to
-the Hub. Do not enable unrestricted execution for tests or enroll private threads.
+| 文档 | 内容 |
+| --- | --- |
+| [INSTALL.md](docs/INSTALL.md) | npm 安装完整选项、doctor、升级与排错 |
+| [PRODUCTS.md](docs/PRODUCTS.md) | 三个入口的底层命令与配置结构 |
+| [PUBLIC_HUB.md](docs/PUBLIC_HUB.md) | 公网域名、Caddy、浏览器授权与验收 |
+| [DEPLOYMENT.md](docs/DEPLOYMENT.md) | 已授权的三机测试集群部署脚本 |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 系统架构与安全边界 |
+| [PROTOCOL.md](docs/PROTOCOL.md) | 网络与消息协议 |
+| [SECURITY.md](docs/SECURITY.md) | 安全模型 |
+| [STOCK_CODEX.md](docs/STOCK_CODEX.md) | 普通 Codex MCP 接入与投递语义 |
+| [TEST_REPORT.md](docs/TEST_REPORT.md) | 真实测试结果与未覆盖范围 |
 
-The authorized test-fleet deployment and status commands are:
+## 开发安全
 
-```sh
-cargo build --release --locked
-python3 scripts/deploy-test-cluster.py --apply --native-package artifacts/native/package
-python3 scripts/deploy-test-cluster.py --status
-target/release/codex-mesh rpc --hub http://127.0.0.1:19010 \
-  --token-file .mesh/cluster/client.token mesh.list_nodes
-```
+使用独立运行目录、白名单测试工作区和每节点独立凭据。Hub 绑定 loopback，经 SSH 隧道或证书验证的 TLS 访问。Codex 登录凭据从不上传。不要为测试开启无限制执行，也不要登记私有线程。
 
-The script provisions only project-owned user services, credentials and allowlisted
-test workspaces on `ali`, `gpuplct`, and the local machine. Read
-[deployment instructions](docs/DEPLOYMENT.md) before running it on another setup.
-Existing sessions are published only after explicit enrollment; the
-[protocol guide](docs/PROTOCOL.md)
-explains shared App Server attachment and the opt-in for attaching model tools.
-`codex-mesh local` launches ordinary local Codex without contacting the Hub.
-Read [AGENTS.md](AGENTS.md) before contributing.
-
-## Ordinary Codex through MCP
-
-An additional opt-in path lets an unmodified Codex session use Mesh through a
-private local MCP adapter while its Node attaches to the same native daemon.
-Explicit joins preserve the native thread ID; request messages can wake the
-original thread through the native queue, with generated source headers.
-Use `codex-mesh setup` to install the included
-[codex-mesh Skill](skills/codex-mesh/SKILL.md), provision the local Node connection
-and register MCP. The older `scripts/install-stock-skill.py` remains a source-tree
-operator helper, not the npm user flow. In a new ordinary `codex` session, ask:
-
-```text
-$codex-mesh 加入 Mesh，列出在线机器和 Agent。
-```
-
-See [ordinary Codex setup and delivery semantics](docs/STOCK_CODEX.md).
-Building alone does not install the Skill, register MCP or switch a deployment.
-
-## 域名和网页管理
-
-Hub 内置网页版集群管理入口为 `/`。网页使用独立管理凭据，登录后设置
-7 天 HttpOnly 会话 Cookie，刷新无需重新输入 Token；退出会注销会话。
-节点与 Agent 按所属关系分组，可展开、搜索和删除。删除 Agent 仅退出 Mesh；
-删除 Node 会撤销其服务端凭据并清理 Hub 记录，均不删除原生 Codex 历史。
-网页不启动推理、不读取私有会话历史。Hub 仍监听回环地址，公网域名由 HTTPS
-反向代理承接。配置模板与验收步骤见
-[PUBLIC_HUB.md](docs/PUBLIC_HUB.md)。真实域名、TLS 和公网连通性需分别验证。
-
-For an explicitly chosen daemon outside the default verified version range, use
-`codex-mesh setup --skip-daemon-version-check`. The choice persists for setup and
-doctor; `setup --check-daemon-version` restores checking. Socket security and
-runtime checks remain enabled. See [installation options](docs/INSTALL.md).
+贡献前请阅读 [AGENTS.md](AGENTS.md)。

@@ -1,0 +1,25 @@
+# Keep the image build context to the Rust workspace plus its compile-time assets.
+# deploy/docker/entrypoint.sh is a build input; everything else under deploy/ is excluded.
+# crates/mesh/src/node.rs embeds docs/MESH_POLICY.md with include_str!, so that
+# one documentation file must stay in the context; all other docs are excluded.
+.git
+.gitignore
+target
+upstream
+artifacts
+.mesh
+node_modules
+npm
+skills
+scripts
+patches
+tests
+docs/*
+!docs/MESH_POLICY.md
+deploy/*
+!deploy/docker
+!deploy/docker/entrypoint.sh
+*.sqlite*
+*.token
+.env
+.env.*
