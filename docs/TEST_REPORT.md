@@ -1299,3 +1299,55 @@ Image built from `deploy/docker/Dockerfile` with `rust:1.95.0-bookworm` and
   environment property, not a container defect.
 * No npm publication, Git push, remote deployment, installed-Codex change or
   unrelated-service stop occurred.
+
+
+## 2026-12-05 — 0.5.0 release candidate
+
+Scope: post-0.4.0 management/onboarding changes, TUI removal and both container
+deployment modes, with all active release metadata bumped to 0.5.0. Historical
+0.4.0 records above retain their original artifacts and scope.
+
+| Check | Measured result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed |
+| `cargo test --workspace --locked` | **53 passed, 0 failed, 1 conditionally ignored** |
+| `cargo build --release --locked` | Passed |
+| `npm test` | **21/21 passed** on the final source versions |
+| `python3 scripts/check-native-patches.py` | 8 patches and 70 upstream files matched |
+| Default Compose | `docker compose config --quiet` passed with synthetic public settings |
+| Existing-host-Caddy Compose | Validation passed; only `hub`, `network_mode: host`, no `ports`, no container Caddy |
+| Docker image | `codex-mesh-hub:0.5.0` built; container executable reports `codex-mesh 0.5.0`; UID/GID 10001 |
+| Stopped-Hub backup | Real isolated container/volume; `docker compose cp` copied SQLite, credentials and mode-0600 manager Token; fixture and volume removed |
+| Real management browser | **11 orchestration checks + 16/16 Chromium subchecks passed**, `.mesh/web-management-050.json`; fake transport Node, no native model/history |
+| Real enrollment HTTP | **20/20 passed**, `.mesh/enrollment-http-050.json`; no enrolled native sessions or inference |
+
+Release executable: `codex-mesh 0.5.0`, Linux x86_64 GNU, SHA-256
+`0489134f5f8f9b21875a35c635564a303ca5c70c1a84077d14a856febdde0431`.
+The GitHub asset copy and basename SHA-256 sidecar passed `sha256sum -c` from
+`artifacts/release-0.5.0/`. Docker image ID is
+`sha256:5ede08f3ed49d961e871a894d87bc9fade34bd863d626d75e8cb094696c54cef`;
+this local build is not a published registry image.
+
+Final npm candidate: 13 allowlisted files, no install hooks or runtime dependency
+downloads. Tarball SHA-256
+`6bd027e07f84183a741c52ea053d890b5c43eb3edae558c6f2c578b08d0be43c`.
+An earlier documentation-only candidate is superseded. The first full install
+attempt passed 19 setup/CLI checks then stopped at browser approval because the
+harness lacked `CODEX_MESH_PLAYWRIGHT_MODULE`. The second passed 27 checks and
+exposed the missing display-name answer in repeated interactive setup; this was
+a harness defect, corrected in `scripts/probe-npm-install.py`. The third passed
+38 installation/browser/MCP checks, then native `task_complete` recorded HTTP
+503 from the configured provider pool before any MCP call. It was not a Mesh
+join failure. The harness now reports native terminal errors explicitly. Failed
+fixtures were cleaned after process checks. After provider recovery, the exact final tarball passed **50/50 checks** in
+279.1 seconds, evidence `.mesh/npm-install-050-retry.json`, SHA-256
+`6bd027e07f84183a741c52ea053d890b5c43eb3edae558c6f2c578b08d0be43c`.
+This used real Chromium and genuine Codex models, not a mock model: explicit
+Skill/MCP join, node/agent queries, one request, automatic wake, genuine result
+899 through `result`/`notify`, inbox, leave and empty Hub membership after
+cleanup. It also covered systemd/process Nodes, repeated/deferred setup,
+management-only operation, wrong-role recovery, token permission repair and
+pending-state recovery. Only two new isolated native threads were used; no
+private histories or development session were inspected. No new three-machine
+or public 0.5.0 deployment was performed.

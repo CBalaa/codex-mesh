@@ -22,6 +22,23 @@ this server from external clients. If another service already owns ports 80 or
 443, add the Mesh virtual host to its existing proxy configuration instead of
 stopping or replacing that service.
 
+For a containerized Hub on such a multi-site host, keep the existing Caddy
+site and its `reverse_proxy 127.0.0.1:9010` unchanged, then use:
+
+```sh
+cd deploy/docker
+cp .env.example .env
+# Set MESH_PUBLIC_URL=https://mesh.example.com in .env.
+docker compose -f docker-compose.host-caddy.yml up -d --build
+```
+
+This standalone Compose file starts no container Caddy and publishes no host
+ports. It uses `network_mode: host` solely so the existing host proxy can reach
+the container's loopback-only Hub. This deliberately trades Docker network
+namespace isolation for a single existing public entry point; filesystem
+isolation, the unprivileged UID, dropped capabilities and the persistent
+`hub-state` volume remain. Never stop the host Caddy just to start this file.
+
 Allow inbound TCP 80 and 443 through both the cloud security group and the host
 firewall for Caddy's HTTP/TLS challenge and HTTPS. Keep port 9010 private. Install
 Caddy from its official distribution using the host administrator's normal

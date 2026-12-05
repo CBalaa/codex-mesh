@@ -1,13 +1,13 @@
 # npm installation and ordinary Codex setup
 
-Source release version: **0.4.0** (npm, Rust binary and Skill metadata).
+Source release version: **0.5.0** (npm, Rust binary and Skill metadata).
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-Version 0.4.0 is published to npm and the matching Linux x86_64 GNU Hub binary
-is attached to GitHub Release v0.4.0 (verified on 2026-12-05). Upgrade the Hub
-deliberately before connecting 0.4.0 nodes.
+Version 0.5.0 is published to npm and the matching Linux x86_64 GNU Hub binary
+is attached to GitHub Release v0.5.0 (verified on 2026-12-05). Upgrade the Hub
+deliberately before connecting 0.5.0 nodes.
 The unrelated unscoped `codex-mesh` package is not this implementation.
 
 ## Supported runtime
@@ -23,12 +23,12 @@ acceptance target. The daemon must already be running and normally authenticated
 Install the published release:
 
 ```sh
-npm install -g @balababa/codex-mesh@0.4.0
+npm install -g @balababa/codex-mesh@0.5.0
 codex-mesh setup
 codex-mesh doctor
 ```
 
-The x86_64 Hub binary is available from GitHub Release `v0.4.0`; verify it with
+The x86_64 Hub binary is available from GitHub Release `v0.5.0`; verify it with
 the attached `.sha256` file before installing it on the server.
 
 Installation itself has no lifecycle hook, never joins a session and never
@@ -160,7 +160,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.4.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.5.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 
@@ -228,7 +228,13 @@ npx against the same local artifact. See the repository docs/TEST_REPORT.md for 
 
 ## Public domain and web management
 
-The Hub serves its management dashboard at the Hub root. Use a management/client
+The Hub serves its management dashboard at the Hub root. Docker deployment uses
+the Compose files from the matching GitHub source tag; they are not included in
+the npm runtime package. Docker users can choose the default self-contained TLS stack or `docker-compose.host-caddy.yml`, which
+keeps an existing multi-site host Caddy unchanged and containerizes only the
+Hub. Both options preserve state in the Compose `hub-state` volume; never use
+`down -v` during an upgrade. See the README deployment section for commands.
+Use a management/client
 credential, separate from per-node setup credentials. A successful login sets a
 seven-day HttpOnly session cookie; the original Token is not persisted by the
 browser. Agents are grouped under Nodes, with expand/collapse and confirmed

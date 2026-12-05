@@ -35,7 +35,7 @@ Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加�
 docker compose up -d --build
 
 # 客户端：每台已装 Codex 的机器
-npm install -g @balababa/codex-mesh@0.4.0
+npm install -g @balababa/codex-mesh@0.5.0
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -56,7 +56,7 @@ codex
 ### 1. 安装
 
 ```sh
-npm install -g @balababa/codex-mesh@0.4.0
+npm install -g @balababa/codex-mesh@0.5.0
 ```
 
 包内含预编译 Rust 二进制、启动器和 Skill。npm 包名是 `@balababa/codex-mesh`，命令是 `codex-mesh`。
@@ -163,6 +163,8 @@ Hub 是**纯基础设施**：不需要安装 Codex、不需要登录模型、不
 
 ### 方式一：Docker Compose（推荐）
 
+Docker 配置随 GitHub 源码 Release 分发，不包含在 npm 运行包内。先下载或克隆与客户端相同的 `v0.5.0` 源码标签，再执行以下命令。
+
 Hub 强制只监听 loopback。容器方案让 Hub 监听容器内 `127.0.0.1:9010`，由共享网络命名空间的 Caddy 终止 TLS 并对外提供 80/443。**Hub 的 9010 端口不发布到宿主机。**
 
 ```sh
@@ -191,6 +193,23 @@ chmod 600 manager.token
 - 云安全组与主机防火墙放行 TCP 80 / 443
 - **保持 9010 端口私有**
 
+### 已有宿主机反向代理（多网站服务器）
+
+如果宿主机 Caddy 已经占用 80/443 并托管其他网站，不要停止或替换它。让现有 Mesh 站点继续 `reverse_proxy 127.0.0.1:9010`，然后只容器化 Hub：
+
+```sh
+cd deploy/docker
+cp .env.example .env
+# 在 .env 中设置 MESH_PUBLIC_URL=https://你的域名
+
+docker compose -f docker-compose.host-caddy.yml up -d --build
+docker compose -f docker-compose.host-caddy.yml exec hub \
+  cat /var/lib/codex-mesh/manager.token > manager.token
+chmod 600 manager.token
+```
+
+`docker-compose.host-caddy.yml` 不启动容器 Caddy，也不发布任何端口；Hub 通过 `network_mode: host` 与宿主机共享回环地址。它保留非 root 用户、文件系统隔离和数据卷，但网络命名空间隔离弱于默认方案。宿主机反代配置可参考 `deploy/public/Caddyfile.example`，其他站点无需修改或重载。
+
 ### 签发更多凭据
 
 ```sh
@@ -212,11 +231,18 @@ Hub 每次认证都重新读取凭据文件，**新增授权无需重启**。Tok
 ### 升级与备份
 
 ```sh
-docker compose exec hub tar czf - -C /var/lib/codex-mesh . > hub-backup.tgz
+# 使用宿主机反代模式时，以下 docker compose 命令都要加上
+# -f docker-compose.host-caddy.yml。
+backup="$HOME/.local/share/codex-mesh-backups/$(date +%Y%m%d-%H%M%S)"
+install -d -m 700 "$backup"
+
+# SQLite 使用 WAL；停止 Hub 后再复制，不能依赖运行中直接 tar 数据目录。
+docker compose stop hub
+docker compose cp hub:/var/lib/codex-mesh/. "$backup/"
 docker compose up -d --build
 ```
 
-SQLite 与凭据都在 `hub-state` 卷里，重建镜像不会丢失。升级前先备份；重启 Hub 前确认没有进行中的任务。
+SQLite 与凭据都在 `hub-state` 卷里，重建镜像不会丢失，**升级不要运行 `down -v`**。重启 Hub 前确认没有进行中的任务；Node 会自动重连，网页内存会话需要重新登录。保留备份和旧镜像以便回滚。
 
 ### 方式二：裸机部署
 

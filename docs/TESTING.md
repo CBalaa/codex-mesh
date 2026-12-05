@@ -359,6 +359,28 @@ Stop only the named project services when needed:
 Runtime state and native histories are retained. Never clean unrelated Codex
 sessions, authentication storage, services or user files as part of these tests.
 
+## Isolated npm release acceptance
+
+Build and pack the release, then run the full packaged workflow with the ignored
+Python 3.11+ environment and explicit Playwright module path:
+
+```sh
+cargo build --release --locked
+npm run pack:release
+CODEX_MESH_PLAYWRIGHT_MODULE=/absolute/path/to/playwright \
+  .mesh/venv/bin/python scripts/probe-npm-install.py \
+  --tarball artifacts/npm/balababa-codex-mesh-0.5.0.tgz \
+  --evidence .mesh/npm-install-NEW-RUN.json \
+  --browser-enrollment --systemd
+```
+
+This uses isolated global/npx installations, new private HOME/CODEX_HOME daemons,
+real Chromium approval, managed Node services and real model turns on new test
+threads only. It checks repeated interactive setup, including the saved node
+display-name prompt, MCP tools, messaging/wake, inbox/leave and recovery. It does
+not inspect private sessions, replace the daily Codex or upgrade the public Hub.
+Use a new evidence path for every run and retain failed evidence separately.
+
 ## Isolated web management and setup-name acceptance
 
 Build the current Hub, then run the following with the existing ignored
@@ -386,3 +408,22 @@ fake transport Node, and no native history is read or created. The setup PTY run
 stop at pending browser approval, before daemon/service installation. Use a new
 evidence path for each run. Read-only checks against an existing Hub remain
 available through `scripts/probe-hub-web.mjs`.
+
+## Container release checks
+
+Validate both deployment modes from `deploy/docker` without starting or
+replacing any host service:
+
+```sh
+MESH_DOMAIN=mesh.example.com ACME_EMAIL=admin@example.com \
+  docker compose config --quiet
+MESH_PUBLIC_URL=https://mesh.example.com \
+  docker compose -f docker-compose.host-caddy.yml config --quiet
+```
+
+Build the image from the repository root with `docker build -f
+deploy/docker/Dockerfile .`. The host-Caddy file must contain no `ports` or
+container Caddy service and retains the same private `hub-state` volume on
+re-creation. A Compose `healthy` status currently checks only `codex-mesh
+--version`; external TLS, unauthenticated 401, real WebSocket admission and
+browser/model acceptance remain separate checks.

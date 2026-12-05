@@ -1,9 +1,11 @@
 # Progress
 
-Current scope, 2026-12-05: remove the standalone `codex-mesh tui` launcher while
-retaining Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native routing
-infrastructure. Earlier dated TUI implementation/deployment entries below are
-historical evidence, not current command availability or new acceptance results.
+Current scope, 2026-12-05: prepare the 0.5.0 npm/GitHub release with web
+sessions and management deletion, setup node names, container deployment and
+an existing-host-Caddy option. The standalone `codex-mesh tui` launcher remains
+removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
+routing infrastructure are retained. Earlier dated entries are historical
+evidence, not new acceptance results for the release candidate.
 
 2026-12-04: project started from an empty Git repository. Original objective read
 in full. Environment survey complete (docs/ENVIRONMENT.md). Upstream source fetched
@@ -800,3 +802,47 @@ protocol, Hub/Node behaviour, upstream patch or installed Codex was changed. No
 npm publication, Git push, remote deployment or production TLS deployment
 occurred; the container stack was verified only on loopback with Caddy's
 internal CA, not against a real public domain or ACME issuance.
+
+
+## 2026-12-05 — 0.5.0 release candidate preparation
+
+Bumped the Rust workspace, lockfile, npm package, Skill and active installation
+references to 0.5.0. This minor release carries the post-0.4.0 web sessions,
+node display names, grouped management/deletion and standalone-TUI removal; it
+is not presented as a documentation-only patch. Exact Hub/client release checks
+mean the two sides must be upgraded together deliberately.
+
+Added `deploy/docker/docker-compose.host-caddy.yml` for existing multi-site
+hosts. It starts only the Hub, publishes no ports and uses host networking so
+the current host Caddy can retain all sites and proxy to loopback 9010. The
+tradeoff versus the default isolated container Caddy is documented. Docker
+files belong to the GitHub source tag, not the npm runtime package. No container
+registry image is being published.
+
+The upgrade guide now stops Hub before copying SQLite/WAL state with
+`docker compose cp`; the previous live-directory tar example was removed. An
+isolated real 0.5.0 container/volume backup passed, including database,
+credentials and a mode-0600 manager Token. Both Compose modes validate, and the
+0.5.0 Docker image builds and reports the expected version.
+
+Measured before final packaged acceptance: formatter and warning-denied locked
+Clippy passed; **53 Rust passed / 1 conditionally ignored**; **21 npm tests
+passed**; release build and all eight patches/70 upstream files matched. Real
+isolated management Chromium passed 11 orchestration checks plus all 16 browser
+subchecks; enrollment HTTP passed 20/20. Release binary SHA-256 is
+`0489134f5f8f9b21875a35c635564a303ca5c70c1a84077d14a856febdde0431`.
+Final candidate tarball SHA-256 is
+`6bd027e07f84183a741c52ea053d890b5c43eb3edae558c6f2c578b08d0be43c`.
+The first full package attempt stopped before browser approval because its
+environment lacked `CODEX_MESH_PLAYWRIGHT_MODULE`. The second reached repeated
+interactive setup and exposed its missing default answer for the new display-name
+prompt; the harness was corrected. The third passed 38 installation/browser/MCP
+checks, then the provider returned HTTP 503 (all providers temporarily blocked)
+before the model made any MCP call. The harness now surfaces native terminal
+errors directly. None of these failed attempts is counted as full acceptance. After the provider
+recovered, the exact final tarball passed **50/50 checks** in 279.1 seconds;
+evidence is `.mesh/npm-install-050-retry.json`. Real Chromium approval,
+systemd/process Nodes, repeated setup, MCP discovery and genuine model
+join/query/send/wake/result/inbox/leave all passed, including numeric result 899
+and Hub-side cleanup. No publication, Git push or 0.5.0 remote deployment has
+occurred yet.

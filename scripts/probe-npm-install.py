@@ -91,8 +91,8 @@ async def run(args):
         master,slave=os.openpty()
         proc=subprocess.Popen([str(cli),'setup'],env=env,stdin=slave,stdout=slave,stderr=slave,close_fds=True)
         os.close(slave);text='';end=time.monotonic()+50
-        # Existing configuration defaults: hub, token-file reuse, node UUID, allow-dir.
-        prompts=['Hub URL [','Node token FILE path','Node UUID [','Allowed project directory [']
+        # Existing configuration defaults: hub, display name, token-file reuse, node UUID, allow-dir.
+        prompts=['Hub URL [','Node display name [','Node token FILE path','Node UUID [','Allowed project directory [']
         answered=set()
         try:
             while time.monotonic()<end:
@@ -256,6 +256,8 @@ async def run(args):
         bc=b['client'];ac=a['client']
         turn=await bc.call('turn/start',{'threadId':bc.thread,'input':[{'type':'skill','name':'codex-mesh','path':b['skill']},{'type':'text','text':'Use $codex-mesh to explicitly join this session and call mesh_whoami. Do not execute shell commands or inspect files. For later labelled Mesh tasks, respond through MCP with result/notify.'}]})
         await bc.wait(lambda:turn['turn']['id'] in bc.completed,'recipient join')
+        terminal=bc.completed[turn['turn']['id']]
+        if terminal.get('status')!='completed':raise RuntimeError('recipient join native turn failed: '+str(terminal.get('error') or terminal.get('status')))
         async def history(c):return (await c.call('thread/read',{'threadId':c.thread,'includeTurns':True}))['thread']
         check('RealModelSkillJoinsViaInstalledMcp',bool(stock.mcp_items(await history(bc),'mesh_join')))
         # Repeated same setup must not restart an enrolled Node.

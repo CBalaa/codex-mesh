@@ -1,0 +1,37 @@
+# Containerized Hub behind an existing host reverse proxy.
+# The host proxy owns 80/443 and other sites; this file starts no Caddy and
+# publishes no ports. Host networking trades network-namespace isolation for
+# direct access to the same loopback-only 127.0.0.1:9010 upstream.
+services:
+  hub:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: codex-mesh-hub:local
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - hub-state:/var/lib/codex-mesh
+    command:
+      - hub
+      - --bind
+      - "127.0.0.1:9010"
+      - --database
+      - /var/lib/codex-mesh/hub.sqlite
+      - --credentials
+      - /var/lib/codex-mesh/credentials.json
+      - --public-url
+      - "${MESH_PUBLIC_URL:?set MESH_PUBLIC_URL in .env}"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/codex-mesh", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  hub-state:

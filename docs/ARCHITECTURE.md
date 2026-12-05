@@ -6,7 +6,7 @@ Codex Mesh adds a Rust transport and persistence layer around the official Codex
 App Server. Native Codex owns thread IDs, histories, task names, models, approvals
 and execution. The separate `codex-mesh` executable never replaces `codex`.
 
-Hub runs on ali, without Codex. Nodes initiate authenticated WebSocket connections
+Hub runs without Codex. Nodes initiate authenticated WebSocket connections
 over verified TLS or SSH. Hub stores cluster metadata, durable inboxes, routing,
 deduplication and audit records in SQLite. Each Node has a persistent UUID distinct
 from its display name. Each native thread is registered explicitly and bound to
@@ -154,6 +154,6 @@ and exact request path before opening them.
 Pending client records survive clean interruption; unclean termination retains
 the existing explicit stale-lock repair. File-based and saved-node credentials
 remain supported. Non-interactive setup never waits for human browser approval.
-Existing exact Hub/package release checks remain in place (protocol version 1);
-0.3 clients must be deliberately upgraded before 0.4 setup. No public deployment,
+Exact Hub/package release checks remain in place (protocol version 1); clients
+and Hub must be deliberately upgraded to the same release. No public deployment,
 publication or ordinary daemon restart is an implicit part of upgrading packages.
