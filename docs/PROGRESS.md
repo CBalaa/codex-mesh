@@ -1,6 +1,6 @@
 # Progress
 
-Current scope, 2026-12-05: prepare the 0.5.0 npm/GitHub release with web
+Current scope, 2026-12-05: the 0.5.0 npm/GitHub release is published with web
 sessions and management deletion, setup node names, container deployment and
 an existing-host-Caddy option. The standalone `codex-mesh tui` launcher remains
 removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
@@ -846,3 +846,24 @@ systemd/process Nodes, repeated setup, MCP discovery and genuine model
 join/query/send/wake/result/inbox/leave all passed, including numeric result 899
 and Hub-side cleanup. No publication, Git push or 0.5.0 remote deployment has
 occurred yet.
+
+
+## 2026-12-05 — 0.5.0 publication verified
+
+Pushed release commit `f34bff1a1e6ca4536b5b61261b4378a2e3e4b17e` and annotated
+tag `v0.5.0`. GitHub Release v0.5.0 is public with the Linux x86_64 GNU Hub
+binary and SHA-256 sidecar. Downloaded assets matched the checksum; after
+applying the normal executable bit, the downloaded binary reported
+`codex-mesh 0.5.0`. The source tag contains both Docker Compose modes.
+
+The interactive npm publication required operator browser/OTP authorization in
+the user's terminal. Registry metadata now reports `@balababa/codex-mesh@0.5.0`
+and `latest` 0.5.0, with SHA-1 `d9db206b6c1040e1a16fec61df795fd278ef6d07`
+matching the final accepted tarball. A fresh isolated global registry install
+and an independent-directory `npm exec` both returned `codex-mesh 0.5.0`. An
+initial npx attempt in a repository subdirectory resolved the ambient 0.1.0
+command and was rejected as invalid registry evidence, not counted as a pass.
+
+No Docker registry image was published and no 0.5.0 remote Hub deployment was
+performed. The existing `ld` Hub remains operator-managed; upgrading it and its
+clients is a separate deliberate action.

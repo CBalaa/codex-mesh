@@ -1351,3 +1351,28 @@ management-only operation, wrong-role recovery, token permission repair and
 pending-state recovery. Only two new isolated native threads were used; no
 private histories or development session were inspected. No new three-machine
 or public 0.5.0 deployment was performed.
+
+
+## Publication verification — 0.5.0 (2026-12-05)
+
+Release commit and annotated tag both resolve to
+`f34bff1a1e6ca4536b5b61261b4378a2e3e4b17e`. `master` and `v0.5.0` pushed
+successfully. Public GitHub Release v0.5.0 is marked Latest and contains the
+Linux binary and SHA-256 sidecar. `gh release download` followed by
+`sha256sum -c` passed; the HTTP-downloaded file required the normal executable
+bit before it reported `codex-mesh 0.5.0`. GitHub's source contents for the tag
+include `docker-compose.yml`, `docker-compose.host-caddy.yml`, Dockerfile,
+entrypoint, Caddyfile and environment example.
+
+After interactive operator authentication, npm accepted
+`@balababa/codex-mesh@0.5.0`. Once registry propagation completed, metadata
+reported `latest` 0.5.0, SHA-1 `d9db206b6c1040e1a16fec61df795fd278ef6d07`
+and the same integrity string as the local accepted archive. A new isolated
+global prefix/cache installed from the registry and returned `codex-mesh 0.5.0`.
+A separate working directory outside the repository, also with a fresh cache,
+returned `codex-mesh 0.5.0` through `npm exec --package=@balababa/codex-mesh@0.5.0`.
+The earlier repository-subdirectory npx result `0.1.0` was ambient command
+resolution and is explicitly not accepted as registry verification.
+
+No production Hub, installed daily Codex or remote Node was upgraded by these
+publication checks. No container image was pushed to a registry.
