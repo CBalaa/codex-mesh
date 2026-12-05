@@ -14,11 +14,14 @@ its Node credential. Nodes use one project-owned shared App Server, not one per
 thread. Independent live servers require explicit endpoint attachment or an idle,
 operator-confirmed ownership handoff; never concurrent control.
 
-The native TUI connects to an App Server compatible router. Native request IDs
+Hub retains an App Server compatible router for native protocol clients and
+operator integrations. Native request IDs
 must be mapped per client and per destination, and server approval requests routed
 back to the owning client. Events retain native thread IDs. Execution and file
 operations stay on the destination. Host-prefixed display paths must never become
-execution paths. Global command-center integration is an explicit acceptance gate.
+execution paths. The authenticated loopback bridge and upstream native patches
+are retained; the CLI no longer launches a separate management TUI. The bridge
+currently has no production caller and remains compiled with its security tests.
 
 New Mesh threads receive native dynamic tools at creation. Existing loaded
 threads can opt into the pinned additive Mesh namespace through
@@ -62,7 +65,7 @@ notifications cannot trigger a wake loop. See STOCK_CODEX.md for scope and limit
 
 The repository exposes three user surfaces: the authenticated Hub service, an
 ordinary Codex MCP adapter plus discoverable `codex-mesh` Skill, and the standalone
-`codex-mesh agents` read-only cluster overview (optional native TUI management).
+`codex-mesh agents` read-only cluster overview.
 The per-host Node is client infrastructure joining the owning native daemon to
 the Hub; it is not a separate Agent identity or scheduler. Overview needs only a
 client credential, follows list pagination, and does not launch Codex or inspect

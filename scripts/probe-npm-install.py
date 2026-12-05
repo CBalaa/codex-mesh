@@ -151,6 +151,12 @@ async def run(args):
         check('GlobalInstallVersion',command([cli,'--version']).stdout.strip()==f'codex-mesh {version}')
         npx=['npm','exec','--yes','--package='+str(args.tarball),'--','codex-mesh']
         check('NpxLocalTarballVersion',command(npx+['--version'],timeout=90).stdout.strip()==f'codex-mesh {version}')
+        for label, launcher in [('Global', [cli]), ('Npx', npx)]:
+            help_text=command(launcher+['--help'],timeout=90).stdout
+            check(label+'HelpRetainsMeshCommands',all(re.search(r'^  '+name+r'\s',help_text,re.MULTILINE) for name in ('credentials','agents','mcp','hub','node','local','rpc','artifact','setup','doctor')))
+            check(label+'HelpOmitsTui',not re.search(r'^  tui\s',help_text,re.MULTILINE))
+            rejected=command(launcher+['tui','--help'],check_exit=False,timeout=90)
+            check(label+'RejectsRemovedTui',rejected.returncode==2 and "unrecognized subcommand 'tui'" in rejected.stderr)
         hubdir=runtime/'hub';hubdir.mkdir(mode=0o700)
         issue=command([cli,'credentials','issue','--credentials',hubdir/'credentials.json','--token-file',hubdir/'admin.token','--name','accept-manager','--role','client'])
         command([cli,'credentials','allow-node-enrollment','--credentials',hubdir/'credentials.json','--name','accept-manager'])

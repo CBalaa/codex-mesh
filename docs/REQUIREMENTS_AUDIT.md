@@ -1,5 +1,10 @@
 # Requirements audit against the full original objective
 
+Scope update, 2026-12-05: the user removed the standalone management TUI launcher
+from the product. The command-center gate and native UI findings below are a
+historical audit of the original objective. Hub/web, Node, ordinary Codex
+MCP/Skill, native App Server routing, bridge and upstream patches remain.
+
 Audit date: 2026-12-04 15:09 UTC. This review derives requirements from the
 original goal file and uses the current repository, deployed services and
 recorded acceptance evidence. It does not reduce the original scope to the MVP

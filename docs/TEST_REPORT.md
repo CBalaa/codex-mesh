@@ -1,10 +1,15 @@
 # Measured test report
 
-Status recorded on **2026-12-04**. This report separates measured native/runtime
-capabilities from full project acceptance. The complete objective remains in
-scope; unverified items below are not passed by inference.
+Current scope, **2026-12-05**: the standalone management TUI launcher is removed;
+Hub/web, Node, ordinary Codex MCP/Skill and native routing infrastructure remain.
+The removal validation is recorded in the final dated section. Earlier TUI runs
+are historical evidence and do not describe current command availability.
 
-Latest measured cluster runs: **15:05–15:07 UTC**, with earlier model/recovery runs below. The complete native runtime
+The initial cluster status below was recorded on **2026-12-04**. This report
+separates measured native/runtime capabilities from full project acceptance;
+unverified items are not passed by inference.
+
+Initial cluster runs: **15:05–15:07 UTC**, with earlier model/recovery runs below. The complete native runtime
 package passed the final merged TUI slash/diff PTY checks and a real offline
 enqueue wake/reconnect test in addition to model-to-model communication, remote
 creation/idempotency/follow-up, peer/native renaming, and recovery/security checks.
@@ -1069,3 +1074,95 @@ reported package SHA1 `90e00d9f48bfd9569245ed2f26378f3c592f232f` and dist-tag
 `codex-mesh 0.4.0`. Existing full browser/model E2E evidence remains the final
 published tarball SHA-256 recorded in the preceding section. The public Hub was
 not upgraded; remote deployment remains operator-run.
+
+## 2026-12-05 — standalone management TUI removal validation
+
+The user explicitly removed `codex-mesh tui` while retaining the other Mesh
+surfaces and underlying native transport. Baseline for this change was local
+commit `38dbc8e`. Code search, reported before implementation, established:
+
+| Component | Callers/dependencies found | Result |
+| --- | --- | --- |
+| `main.rs` `Command::Tui` and `viewer_node_id` | The launcher alone owned viewer discovery, CLI-only flags, native subprocess/env/token setup and bridge lifecycle | Removed |
+| `native-tui-smoke.py`, `requirements-tui.txt` | Only the real-terminal launcher harness used the command and pyte dependency | Deleted; active usage instructions removed |
+| `/v1/app` and native routing | `native-router-probe.py` connects directly; native requests also enter via operator `mesh.native` from lifecycle/recovery/existing-session probes | Retained unchanged, including query parameters, controller leases, global listing and approval routing |
+| `bridge.rs` | Its only production caller was the removed launcher; its authentication/proxy regression tests still apply to retained transport code | Retained with tests; a module-scoped `dead_code` allowance documents the absent production caller |
+| Ordinary Codex workflow | npm forwards Rust commands; setup/doctor, private Node socket, MCP and Skill are independent of the launcher | Retained; no changes to npm runtime, Skill, admission, Node, Hub or permission implementations |
+
+README and active product/protocol/testing instructions no longer advertise the
+launcher. Architecture, plan, audit, upstream research and dated progress/report
+entries distinguish retained native infrastructure and historical UI evidence.
+Search included CLI/help, README/install docs, all Skills, scripts, tests and
+upstream patches. INSTALL.md and Skill had no launcher references to remove.
+Native `actualTuiTest:false` / `actualTuiDiffTest:false` evidence fields remain
+because those probes test the retained native protocol independently of the
+removed command. Upstream patches and their exact pinned baseline are unchanged.
+
+### Final checks on this change
+
+| Check | Measured result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed, warnings denied |
+| `cargo test --workspace --locked` | **49 passed, 0 failed, 1 ignored**; ignored test requires explicit native authentication and was not separately invoked |
+| `cargo build --release --locked` | Passed |
+| `npm test` | **19 passed, 0 failed** |
+| `python3 -m py_compile scripts/probe-npm-install.py`, Skill `quick_validate.py`, `git diff --check` | Passed |
+| `npm run pack:release` | Local staged tarball built; no publication |
+| `probe-npm-install.py --browser-enrollment --systemd` on that tarball | **50/50 passed**, real Chromium and real Codex model; no mock model |
+| `probe-enrollment-http.py` on the rebuilt Rust binary | **20/20 passed**, actual isolated loopback Hub, no native sessions/inference |
+| Supplemental CLI/Hub probe | **17/17 passed**, including all eight retained Rust commands' help, three removed-command rejection forms, native local version delegation, health, authenticated RPC and `/v1/app` checks |
+| `probe-hub-web.mjs` on an isolated empty Hub | **11/11 passed**, actual Chromium; **0 Agents / 0 Nodes** |
+| `probe-npm-pagination.py` on the isolated global package | Passed: **501 synthetic rows**, JSON/table offsets `0,500` each, unique IDs and unchanged native paths; not 501 genuine Agents |
+| Fixture cleanup verification | **8/8 passed**: both Nodes stopped, test systemd unit removed, both private native daemon sockets/processes gone, existing daily daemon still running |
+
+The six added packaged-command assertions check both global install and npx:
+help retains all existing commands (including setup/doctor), omits `tui`, and
+`tui --help` exits **2** with an unrecognized-subcommand error. The direct Rust
+probe also rejects `tui`, `tui --help` and `help tui`. No replacement launcher is
+introduced.
+
+The 50-check npm run used a fresh global prefix/cache, independent working
+directory, new private HOME/CODEX_HOME daemons, per-node credentials and only its
+new known native threads. It verified actual browser approval, manager permission,
+setup/doctor no-enrollment, discovered installed Skill, MCP initialize/eight tools,
+real model join/query/send, automatic request wake, genuine MCP result **899**,
+inbox/leave and Hub membership cleanup. Both systemd and detached-process Nodes,
+unchanged/deferred setup, management-only agents, unsafe-token detection/repair
+and pending-setup recovery passed. The normal installed Codex authentication
+reference was read-only; no histories were copied or private threads inspected.
+
+The separate dashboard checks cover actual asset/authentication headers, invalid
+credential rejection, memory-only credentials, metadata-only RPC, disconnect
+cleanup, mobile layout and no page errors. The retained `/v1/app` route returned
+**401** for an unauthenticated upgrade and **400** for an authenticated unknown
+destination. This proves route/auth/lookup presence, not a new full native-router
+turn/approval acceptance. The workspace also exercised existing approval ID
+correlation, native operation ACL, local bridge authentication, original-thread
+identity, message deduplication, path/sandbox restrictions and delayed-leave state.
+
+Measured platform: Linux x86_64, **glibc 2.35**, Rust/Cargo **1.95.0**, Node
+**24.19.0**, npm **11.17.0**, ordinary native CLI and isolated daemons **0.174.0**;
+real model **gpt-6.1-sol**. Release binary SHA-256:
+`7b93aec7b493a57d11f64fbad2c8e3fbb1ecb53a4fee4afb7b59c2be05a66b1f`.
+Local tarball `artifacts/npm/balababa-codex-mesh-0.4.0.tgz`, **5,669,677 bytes**,
+SHA-256 `06a5cf7b6d90d09593468b14dba0922e4b63711333885bbc6e976dd64765f076`.
+This is a new local artifact, distinct from the earlier published 0.4.0 archive.
+
+Private ignored evidence/logs: `.mesh/tui-removal/npm-install-verified.json`
+(50 checks, 254.2 seconds), `enrollment-http.json`, `web-cli.json`,
+`npm-pagination.json`, `cleanup.json`, final fmt/Clippy/test/build logs, and the
+referenced isolated fixture's browser evidence. Initial formatting caught attribute
+wrapping/trailing newlines and was corrected before final checks. The first npm
+invocation stopped at import with missing `websockets`, before setup/inference;
+installing documented `websockets==15.0.1` in the ignored test venv resolved it.
+The failed precondition log is retained separately and is not counted as a pass.
+
+Limits: no new remote-host/three-machine acceptance, production TLS, full retained
+native-router model/approval matrix, upstream native build/patch replay or other
+OS/architecture test. The explicitly ignored native-auth Rust test remains
+unrun; the ordinary MCP path was independently exercised by the real packaged
+integration. No installed Codex or daily Skill/MCP replacement, daemon takeover,
+unrelated-service stop, sandbox/approval relaxation, npm publish, Git push or
+remote Hub deployment occurred. Potential removal of unused bridge/native UI
+patch code is a separate proposal, not part of this change.

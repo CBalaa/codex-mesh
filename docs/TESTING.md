@@ -1,17 +1,19 @@
 # Testing Codex Mesh
 
-Keep unit tests, real native Codex tests, transport tests and actual native TUI
-tests distinct. A passing JSON-RPC probe does not prove the command-center layout,
-keyboard interaction or local-file safety of the TUI. Record exact measured scope
-and remaining acceptance gaps in `TEST_REPORT.md`.
+Keep unit tests, real native Codex tests and transport tests distinct. Record
+exact measured scope and remaining acceptance gaps in `TEST_REPORT.md`. Historical
+native TUI evidence predates removal of the management launcher; its dedicated
+terminal smoke harness and dependency list have been removed. Ordinary Codex
+MCP/Skill tests and native App Server transport checks remain supported.
 
 ## Workspace checks
 
 ```sh
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 cargo build --release --locked
+npm test
 python3 scripts/check-native-patches.py
 ```
 
@@ -270,35 +272,15 @@ Its commit uses per-command test identity and no hooks; its `origin` is a local
 path and only local tracking refs are set, with no network push/fetch. Native
 `gitDiffToRemote` must return the actual remote change/base SHA, and `fs/readFile`
 must match the remote file hash. An outside-allowlist diff cwd is denied. The
-fork's cwd moves to that fixture for a later actual TUI `/diff` test; the source
-cwd remains unchanged. Live Node CPU/memory/software/model/tag/concurrency
+fork's cwd moves to that fixture; the source cwd remains unchanged.
+Live Node CPU/memory/software/model/tag/concurrency
 descriptors are also checked. Evidence:
 `.mesh/cluster/native-lifecycle-evidence.json`.
 
 This procedure records `actualTuiDiffTest:false`: native `gitDiffToRemote`
-transport evidence alone does not establish `/diff` rendering. Upstream TUI's
-remote `/diff` uses a workspace command runner; the integration must route that
-specific read-only operation safely without exposing a generic remote shell.
-
-The final merged package now supersedes that earlier limit for the tested route.
-Run the no-model rendered smoke with a prepared harmless remote Git fixture:
-
-```sh
-.mesh/tui-venv/bin/python scripts/native-tui-smoke.py \
-  --manifest .mesh/cluster/manifest.json --mesh target/release/codex-mesh \
-  --codex artifacts/native-final/package/bin/codex-mesh-native \
-  --output .mesh/native-tui-UNIQUE_RUN --patched \
-  --remote-session FIXTURE_SESSION_ID --mesh-commands --shortcut-actions \
-  --diff-marker KNOWN_FIXTURE_MARKER
-```
-
-The first no-model run passed 20 read/validation checks. The final run with
-`--shortcut-actions` passed 27 checks: it sent one ordinary message to an
-explicitly joined local test peer without waking it, and created one idle joined
-Agent with exact native ID, cwd and creator checks. It verifies the pager closes
-back to the composer. This optional flag creates a persistent project test
-session; omit it for a read-only smoke. The separate offline wake procedure
-below exercises a real enqueued request and model-tool reply over a Node restart.
+transport evidence alone does not establish `/diff` rendering. The separate
+offline wake procedure below exercises a real enqueued request and model-tool
+reply over a Node restart.
 
 For that procedure, first ensure successful Test C evidence and idle/terminal
 project A/B Sessions, then run with a fresh evidence filename:
@@ -310,7 +292,7 @@ python3 scripts/acceptance-offline-wake.py \
   --evidence .mesh/cluster/offline-wake-UNIQUE_RUN.json
 ```
 
-Replace the capitalized placeholders with the fixture values and a fresh run name.
+Use a fresh evidence filename for each run.
 It checks every page of gpuplct session statuses, resumes only A's existing test
 Session without changing history, and verifies the exact managed gpuplct Node
 service/config, then stops only that Node. A's
@@ -321,14 +303,14 @@ second Node restart and proves the same processed row/turn/history remain. Its
 `finally` cleanup starts the project Node if an earlier assertion exits. It
 does not stop the Hub. Evidence is written to
 `.mesh/cluster/offline-wake-evidence.json`; use a fresh output path when preserving
-prior attempts. Both new harnesses refuse existing evidence output paths.
+prior attempts. The harness refuses existing evidence output paths.
 
-Use the original objective's Tests A–H as the complete acceptance checklist. In
-particular, retain separate evidence for genuine model-to-model bidirectional
-Mesh tools, remote create idempotency, native `/rename`, actual global command
-center interaction, offline inbox replay, Hub restart, sandbox/approval boundaries
-and Mesh-off native behavior. Mocks can cover faults and edge cases, but cannot
-replace the real Codex turns or three-host tests.
+The original objective's command-center Test F is historical following removal
+of the management launcher. Retain separate evidence for genuine model-to-model
+bidirectional Mesh tools, remote create idempotency, native rename, offline inbox
+replay, Hub restart, sandbox/approval boundaries and Mesh-off native behavior.
+Mocks can cover faults and edge cases, but cannot replace the real Codex turns
+or three-host tests.
 
 After the current deployed backend passes genuine bidirectional Test C, use its
 checkpointed healthy A/B test IDs for the recovery/security probe:

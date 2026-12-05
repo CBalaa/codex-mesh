@@ -287,13 +287,11 @@ rename APIs remain separately authorized operations and follow destination
 mutation/queue rules. Per-thread multi-TUI access is not implemented. Frontend
 disconnect releases its leases and subscriptions without stopping Node execution.
 
-`codex-mesh tui` launches the real native Codex executable through a private
-authenticated loopback WebSocket bridge. This is necessary because the installed
-native `--remote` parser accepts a host/port endpoint but rejects the Hub route's
-path/query. The bridge forwards native frames unchanged to `/v1/app` with the
-selected/global query and requires the client bearer token locally as well as
-upstream. It is transport, not a replacement chat UI. `codex-mesh local` delegates
-directly to native Codex without contacting Hub.
+The retained authenticated loopback WebSocket bridge forwards native frames
+unchanged to `/v1/app` and requires the client bearer token locally as well as
+upstream. It supports native parsers that accept a host/port endpoint but reject
+the Hub route's path/query. No CLI command currently starts this bridge.
+`codex-mesh local` delegates directly to native Codex without contacting Hub.
 
 Known limits requiring further evidence or work: complete native error payload
 fidelity, durable streaming-event replay, generalized external-session adoption,

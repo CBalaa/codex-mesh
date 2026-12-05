@@ -1,5 +1,10 @@
 # Progress
 
+Current scope, 2026-12-05: remove the standalone `codex-mesh tui` launcher while
+retaining Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native routing
+infrastructure. Earlier dated TUI implementation/deployment entries below are
+historical evidence, not current command availability or new acceptance results.
+
 2026-12-04: project started from an empty Git repository. Original objective read
 in full. Environment survey complete (docs/ENVIRONMENT.md). Upstream source fetched
 under ignored upstream/codex; baseline research in progress. Native binaries have
@@ -657,3 +662,48 @@ metadata confirms the package SHA1 `90e00d9f48bfd9569245ed2f26378f3c592f232f`.
 A fresh isolated global install and `npm exec --package=...@0.4.0` both report
 `codex-mesh 0.4.0`. GitHub Release asset verification and npm install were done
 without changing the running public Hub. No remote deployment occurred.
+
+## 2026-12-05 — standalone management TUI launcher removed
+
+Read AGENTS.md, this progress log, ARCHITECTURE.md and the original objective
+before implementation. Reported the code-search dependency findings before
+editing: `Command::Tui` was the only production caller of `bridge::listen` and
+`viewer_node_id`; `scripts/native-router-probe.py` independently calls `/v1/app`,
+and lifecycle/recovery/existing-session probes independently call `mesh.native`.
+
+Removed `codex-mesh tui`, its exclusive CLI arguments, viewer discovery,
+subprocess/token/environment setup and bridge startup/teardown. Deleted the
+exclusive terminal harness `scripts/native-tui-smoke.py` and its pinned pyte
+dependency list `scripts/requirements-tui.txt`. Removed active launcher/shortcut
+instructions and optional-TUI product claims. Historical TUI evidence is retained
+and explicitly labelled; it is not current command availability.
+
+Retained Hub/web dashboard, browser node authorization, Node, ordinary Codex
+MCP/Skill, setup/doctor, agents, messaging/wake, all other Rust subcommands and
+existing permission boundaries. `/v1/app`, native router/global listing,
+approval/request correlation, `mesh.native`, App Server integration and upstream
+patches/build scripts are unchanged. `bridge.rs` and its authentication/proxy
+tests remain; its now-unused production module has a scoped `dead_code` allowance
+with an explicit reason. Further bridge or native UI patch cleanup is separate
+future work and was not performed.
+
+Final measured checks: `cargo fmt --all --check`, locked all-target Clippy with
+`-D warnings`, locked workspace tests (**49 passed, 1 opt-in ignored**), release
+build, **19/19 npm tests**, Python syntax, Skill validation and diff checks passed.
+The rebuilt local npm tarball passed **50/50** isolated global/npx/browser/model
+checks, including six new help/rejected-command assertions, setup/doctor recovery,
+ordinary native MCP eight-tool discovery, genuine query/send/wake/reply/inbox/leave
+and Hub-side membership cleanup. Node admission HTTP passed **20/20**; the actual
+empty-Hub dashboard passed **11/11** Chromium checks. Supplemental Rust CLI/RPC
+checks passed, including removal rejection and retained `/v1/app` authentication
+and destination resolution. Packaged agents JSON/table pagination passed against
+a clearly synthetic 501-row endpoint, preserving native paths.
+
+Actual environment: Linux x86_64/glibc 2.35, Rust 1.95.0, Node 24.19.0, npm
+11.17.0, ordinary CLI/isolated owning daemons 0.174.0. Test Nodes/private daemons
+were stopped and the uniquely managed systemd unit removed; daily daemon remains
+running. No installed Codex, daily Skill/MCP, remote Hub or fleet was upgraded.
+No npm publication, Git push or remote deployment occurred. Private evidence is
+under ignored `.mesh/tui-removal/`; exact artifact hashes and test limits are in
+TEST_REPORT.md. No new three-host acceptance, native patch rebuild/replay,
+production TLS or full retained native-router model/approval suite was run.
