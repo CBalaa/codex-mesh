@@ -916,3 +916,15 @@ ignored `.mesh/npm-personal-smoke.json`. Rust binary is unchanged; earlier
 real-model evidence remains attributed to its original archive. The prior
 organization-scope publish attempt failed with `Scope not found` after auth;
 this local acceptance does not claim registry publication success.
+
+## 2026-12-05 — npm publication accepted, visibility pending
+
+With operator authorization and npm account `balababa`, published the exact
+personal-scope acceptance archive using `npm publish <tarball> --access public`.
+The CLI exited 0 and returned `+ @balababa/codex-mesh@0.2.0`, with npm's notice
+that processing may take a few minutes. SHA1 reported by publish matches the
+archive: `fa12a68b7d67c33862c8b4b4a9a5862ff2f5adfa`. Public metadata checks still
+returned HTTP 404 during the immediate follow-up window, including cache-busting
+and version-specific requests. Publication was accepted; public visibility and
+installation from registry are not yet verified. Local global/npx tarball checks
+above passed. No Git push occurred.
