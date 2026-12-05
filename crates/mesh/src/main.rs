@@ -3,6 +3,7 @@ mod artifacts;
 mod bridge;
 mod capabilities;
 mod hub;
+mod management;
 mod mcp;
 mod native_thread;
 mod node;
@@ -22,6 +23,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Show all explicitly enrolled Agents across the cluster, without starting Codex.
+    Agents {
+        #[arg(long)]
+        hub: String,
+        #[arg(long)]
+        token_file: PathBuf,
+        /// Emit complete enrolled-Agent metadata as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Expose Mesh tools to ordinary Codex through a private local Node socket.
     Mcp {
         #[arg(long)]
@@ -98,6 +109,11 @@ async fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
     match Cli::parse().command {
+        Command::Agents {
+            hub,
+            token_file,
+            json,
+        } => management::agents(&hub, &token_file, json).await,
         Command::Mcp { socket } => mcp::run(socket).await,
         Command::Hub {
             bind,

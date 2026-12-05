@@ -435,8 +435,28 @@ impl Hub {
                 bail!("per-node registered session capacity reached");
             }
         }
+        // Delayed native task events must never recreate membership after leave.
+        // Inspect membership in this transaction so request scheduling/order cannot
+        // turn a stale state snapshot into an implicit rejoin.
+        let state_only = p["state_only"].as_bool().unwrap_or(false);
+        if state_only {
+            let membership: Option<String> = tx
+                .query_row(
+                    "SELECT membership FROM agents WHERE session_id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if membership.as_deref() != Some("joined") {
+                return Ok(json!({"ignored":true,"reason":"task state cannot enroll a session"}));
+            }
+        }
         let status = agent["task_status"].as_str().unwrap_or("unknown");
-        let membership = agent["membership_status"].as_str().unwrap_or("joined");
+        let membership = if state_only {
+            "joined"
+        } else {
+            agent["membership_status"].as_str().unwrap_or("joined")
+        };
         if !matches!(membership, "joined" | "left" | "archived" | "inactive") {
             bail!("invalid membership status");
         }
@@ -1682,6 +1702,61 @@ mod tests {
         let id = Uuid::new_v4().to_string();
         hub.upsert_agent(actor,&json!({"agent":{"session_id":id,"name":"test","cwd":"/tmp/test","task_status":"idle"}})).unwrap();
         id
+    }
+    #[tokio::test]
+    async fn delayed_task_state_cannot_rejoin_after_leave() {
+        let (hub, actor, other) = fixture();
+        let id = join(&hub, &actor);
+        let (tx, _rx) = mpsc::channel(1);
+        hub.nodes.write().await.insert(
+            actor.node_id().unwrap().into(),
+            NodeConnection { generation: 1, tx },
+        );
+        let snapshot = hub.resolve_agent(&id).unwrap();
+        hub.dispatch(&actor, "mesh.leave", json!({"session_id":id}))
+            .await
+            .unwrap();
+        let result = hub
+            .upsert_agent(&actor, &json!({"agent":snapshot,"state_only":true}))
+            .unwrap();
+        assert_eq!(result["ignored"], true);
+        assert_eq!(hub.resolve_agent(&id).unwrap()["membership_status"], "left");
+        assert!(
+            hub.upsert_agent(&other, &json!({"agent":snapshot,"state_only":true}))
+                .is_err()
+        );
+        // Explicit enrollment remains possible, but state updates alone cannot
+        // create a never-enrolled thread or unarchive one.
+        hub.upsert_agent(&actor, &json!({"agent":snapshot}))
+            .unwrap();
+        assert_eq!(
+            hub.resolve_agent(&id).unwrap()["membership_status"],
+            "joined"
+        );
+        let mut archived = snapshot.clone();
+        archived["membership_status"] = json!("archived");
+        hub.upsert_agent(&actor, &json!({"agent":archived}))
+            .unwrap();
+        assert_eq!(
+            hub.upsert_agent(&actor, &json!({"agent":snapshot,"state_only":true}))
+                .unwrap()["ignored"],
+            true
+        );
+        assert_eq!(
+            hub.resolve_agent(&id).unwrap()["membership_status"],
+            "archived"
+        );
+        let mut fresh = snapshot;
+        fresh["session_id"] = json!(Uuid::new_v4().to_string());
+        assert_eq!(
+            hub.upsert_agent(&actor, &json!({"agent":fresh,"state_only":true}))
+                .unwrap()["ignored"],
+            true
+        );
+        assert!(
+            hub.resolve_agent(fresh["session_id"].as_str().unwrap())
+                .is_err()
+        );
     }
     #[tokio::test]
     async fn native_event_burst_does_not_consume_rpc_slots() {

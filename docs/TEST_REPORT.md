@@ -700,3 +700,87 @@ after test-only source additions, has SHA256
 is not substituted into the earlier evidence. Production source did not change
 after that successful run; the new burst/auth regressions passed in the workspace.
 Neither artifact has been installed into the existing three-machine fleet.
+
+## 2026-12-05 — Installed Skill/global MCP on ordinary daemon
+
+Artifacts: `skills/codex-mesh`, `scripts/install-stock-skill.py`,
+`scripts/probe-stock-install.py`. This unit changes instructions/install/probe/docs,
+not production Rust. Actual installed Mesh Node/Hub SHA256:
+`0e6568f5507434687bb48c9c6945cd8bbc9dda7f3c461996975309ad7ccd13a2`.
+CLI 0.173.0, running managed native daemon 0.174.0. Neither executable/daemon was
+replaced or restarted. Only the project-managed Hub restarted for its new
+per-node credential/binary; all enrolled peers were checked idle first.
+
+Final real evidence `.mesh/stock-install-verified.json`: **9/9 passed**.
+
+| Check | Measured result |
+|---|---|
+| Skill discovery | Native skills/list forceReload finds exactly one codex-mesh Skill at the installed user path |
+| No implicit join | Both new native threads denied Mesh identity reads before explicit join |
+| Installed Skill | Explicit native skill input invokes global Mesh MCP join |
+| Native identity | Node reports the exact new native recipient thread ID |
+| Natural-language workflow | Real sender invokes join, list nodes, list agents and send |
+| Automatic wake | Peer request wakes the recipient on the existing ordinary daemon |
+| Real reply | Recipient invokes Mesh MCP and returns 19*23=437, result/notify |
+| Inbox and leave | Sender model reads inbox and invokes leave |
+
+The no-implicit-join check is performed once per new thread, hence nine checks.
+Known new thread IDs: `01a24469-50a5-7340-9948-e25b04558f2b` and
+`01a24469-50cf-7561-aecf-f2c5dbacbbc5`. Frontend approves only Mesh MCP calls;
+execution/file approval requests are declined by the inherited probe client.
+No per-thread MCP override or synthetic Mesh tool response. The stock Node database had zero joined threads afterward, but follow-up Hub
+verification found one stale test advertisement. This nine-check run therefore
+does not establish end-to-end leave cleanup. It led to the state-only update fix
+and expanded final acceptance below.
+
+First run `.mesh/stock-install-first.json` is **not** successful acceptance: actual
+reply arrived, but the harness inspected inbox fields above their message envelope.
+The run was interrupted, its test memberships cleaned up, the predicate corrected
+and the probe rerun with a fresh evidence file/new threads. Both files are private
+ignored runtime state. No claims of keyboard TUI testing or new cross-machine
+ordinary-daemon deployment; remote gpuplct still uses its previous test Node.
+
+Other validation: Skill quick_validate passed, installed SKILL.md byte-equals the
+versioned source, MCP initialize and all eight tools verified, `codex mcp list`
+shows Mesh enabled alongside preserved Notion. Python compilation passed.
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D
+warnings`, and `cargo test --workspace --locked` passed: **39 passed,1 ignored**.
+
+## 2026-12-05 — Final three-entry build and membership cleanup
+
+Final source adds the independent `agents` command and fixes the demonstrated
+leave/state race. Task snapshots use `state_only=true`; Hub atomically ignores
+them for unknown/left/archived members. Older Node binaries do not emit the flag
+and need upgrade to get this fix. The earlier nine-check result did not include
+Hub-side leave verification and is not substituted for this final run.
+
+Actual final release, installed local Node/management executable and ali Hub
+SHA256 all match:
+`05ff87f480429f0aaa2a18904392aae402b6d57abdf763c1dfbc44a96b05f3b5`.
+Immutable installation paths and mixed-fleet metadata are in private runtime
+installation/manifest files. Ordinary Codex CLI/daemon and existing test Nodes
+were not replaced. Only the managed Hub and separate stock Node restarted.
+
+`.mesh/stock-install-final.json`: **10/10 real checks passed**, adding Hub-side
+absence of the new test thread IDs after leave and delayed native events.
+The same actual owning daemon used installed user Skill and global MCP, with no
+per-thread MCP override. Real model request/auto-wake/reply again produced 437.
+The known test IDs were
+`01a24470-7788-7b01-930c-150025f853e0` and
+`01a24470-8b4d-7d50-b4f8-83bba8cc4219`; they were explicitly removed from Mesh.
+The native test frontend still approves only Mesh MCP requests and declines
+execution/file approval requests. This is App Server integration, not a keyboard
+TUI claim.
+
+`.mesh/stock-product-final.json`: actual `codex-mesh agents --json` exactly matches
+Hub's advertised IDs, **11 Agents**; three Nodes online; zero stock test sessions
+joined; installed Skill bytes match the source; release/installed/remote digests
+match. The default table was also run against that Hub, with native paths intact.
+
+Final workspace **42 passed,1 ignored**. New regressions cover 501-row pagination
+with authenticated loopback HTTP, terminal control/column injection, and late
+state updates after leave/archive, foreign ownership and explicit rejoin. Formatter
+check, all-target Clippy with warnings denied, release build, Skill validator,
+Python compile and diff whitespace checks passed. No private histories or runtime
+credentials committed; no push. Public TLS, generic fleet provisioning, remote
+ordinary-daemon installation and keyboard TUI acceptance remain outside this unit.

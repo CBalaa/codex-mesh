@@ -1,9 +1,18 @@
 # Codex Mesh
 
-A masterless, session-native, self-hosted collaboration network for Codex agents.
-This project extends the native Codex experience using an authenticated Rust Hub,
-outbound Nodes, and an App Server compatible router. Codex owns native thread
-identities, histories, names, model execution and approvals.
+Codex Mesh 提供三个入口：
+
+| 组件 | 入口 | 用途 |
+| --- | --- | --- |
+| Mesh 服务端 | `codex-mesh hub` | 部署在公网服务器，提供认证、成员登记和消息路由 |
+| 普通 Codex 接入 | Mesh MCP + `$codex-mesh` Skill | 普通 `codex` 加入集群、查询、收发消息和自动唤醒 |
+| 集群管理工具 | `codex-mesh agents`，可选 `codex-mesh tui` | 查看全网明确登记的 Agent 和状态 |
+
+日常工作继续用普通 `codex`。每台机器的后台 Node 连接自己的 native daemon；
+Hub 不参与推理或任务调度。Agent 使用原生 Thread ID，只有显式加入的会话才会
+对外展示。当前公网服务器通过认证 SSH 隧道提供远程服务，Hub 监听 loopback。
+
+从 [三个入口的部署与使用说明](docs/PRODUCTS.md) 开始。
 
 The core MVP has run on three machines: ali hosts the Hub, and ascend and gpuplct
 host Nodes. Real Codex models exchanged an attributed request and result, created
@@ -14,8 +23,9 @@ gaining Mesh tools on an opted-in shared App Server.
 
 See the [measured test report](docs/TEST_REPORT.md), [requirements audit](docs/REQUIREMENTS_AUDIT.md),
 and [progress log](docs/PROGRESS.md) for what was verified and what remains. The
-MVP does not yet cover authorized active-turn peer steering, generalized file
-transfer, or all combinations of native commands and recovery behavior. Small
+MVP does not yet cover generalized file transfer or all combinations of native
+commands and recovery behavior. Stock MCP queue/steer has separate opt-in
+semantics and measured coverage described in docs/STOCK_CODEX.md. Small
 operator-published artifacts can be downloaded through an opt-in bounded reader;
 see [artifact exports](docs/ARTIFACTS.md).
 
@@ -86,5 +96,13 @@ An additional opt-in path lets an unmodified Codex session use Mesh through a
 private local MCP adapter while its Node attaches to the same native daemon.
 Explicit joins preserve the native thread ID; request messages can wake the
 original thread through the native queue, with generated source headers.
+Install the included [codex-mesh Skill](skills/codex-mesh/SKILL.md) together with
+the local MCP registration using `scripts/install-stock-skill.py` after Node
+provisioning. In a new ordinary `codex` session, ask:
+
+```text
+$codex-mesh 加入 Mesh，列出在线机器和 Agent。
+```
+
 See [ordinary Codex setup and delivery semantics](docs/STOCK_CODEX.md).
-This build does not automatically switch the existing test deployment.
+Building alone does not install the Skill, register MCP or switch a deployment.

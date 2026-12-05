@@ -70,6 +70,8 @@ provenance and capability tags. Registration is explicit, not a historical scan.
 A native ID already owned by another Node is rejected. Returned metadata includes
 a monotonic `version`, Hub timestamps, membership, Node connectivity, home and
 display name. `mesh.leave` changes membership without stopping or deleting Codex.
+Task-state notifications set `state_only=true`: they update existing joined
+members only and cannot enroll a new thread or resurrect left/archived membership.
 
 ## Discovery and model tools
 

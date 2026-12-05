@@ -55,6 +55,44 @@ native MCP reload/reconnection or a later session to see newly registered tools;
 registration does not itself enroll any session. Keep native sandbox and approval
 settings. Approve the Mesh tool calls through ordinary Codex prompts as needed.
 
+## Discoverable Skill and MCP installation
+
+The Skill is the model-facing guide; MCP is the executable tool connection.
+Both are needed for convenient ordinary Codex use. The versioned Skill lives at
+`skills/codex-mesh/`; it explains joins, discovery, recipient resolution, delivery
+modes and replies without requiring the model to inspect this repository.
+
+After provisioning a running local Node as above, install both entries:
+
+```sh
+python3 scripts/install-stock-skill.py \
+  --binary /absolute/path/codex-mesh \
+  --socket /absolute/private/mesh-runtime/mcp.sock
+```
+
+The installer verifies the private same-user live socket, MCP initialize and all
+eight tools, copies the Skill to `~/.agents/skills/codex-mesh`, and registers the
+`mesh` MCP server with `codex mcp add`. It refuses to overwrite an unmanaged Skill.
+It neither enrolls sessions nor provisions credentials/services. Existing other
+MCP registrations are preserved. Re-run it to update the managed Skill.
+
+Open a new ordinary `codex` session in an allowlisted directory. Select the Skill
+with `$codex-mesh` (or through the client's Skill picker), then say:
+
+```text
+$codex-mesh 加入 Mesh，列出在线机器和 Agent。
+给 <Agent 名称或原生 session_id> 发消息：帮我检查……
+这条消息立即插入；不要等当前任务结束。
+查看 Mesh 收件箱。
+退出 Mesh。
+```
+
+Loading the Skill alone does not join. Asking to use/connect Mesh triggers an
+explicit `mesh_join`; even discovery and inbox tools require joining first.
+Skill/MCP discovery is client/session dependent, so an already loaded session
+may need its native reload or a new session. Registration does not modify its
+history or publish it. The host directory allowlist still applies.
+
 ## Daily use
 
 Run `codex` normally. Ask it to call `mesh_join` to explicitly join the current

@@ -273,3 +273,110 @@ after test-only source additions, has SHA256
 is not substituted into the earlier evidence. Production source did not change
 after that successful run; the new burst/auth regressions passed in the workspace.
 Neither artifact has been installed into the existing three-machine fleet.
+
+## 2026-12-05 — Ordinary Codex discovery and local installation
+
+Closed the missing daily-use entry point: the earlier stock implementation had
+neither a discoverable Skill nor global MCP registration. Added versioned
+`skills/codex-mesh` with UI metadata and focused join/discover/send/inbox/leave
+instructions. Added `scripts/install-stock-skill.py`: it validates a private live
+same-user Node socket and MCP initialization/eight-tool discovery, installs the
+managed user Skill, and registers `mesh` without replacing other MCP entries.
+
+Actual ascend installation now exists:
+
+- Skill: `/home/chh/.agents/skills/codex-mesh/SKILL.md`.
+- Global `mesh` MCP enabled; existing Notion registration preserved.
+- Separate `ascend-stock` Node identity
+  `badc68e5-ce27-4a10-bec2-fc82b89037cd`, user service
+  `codex-mesh-stock-node.service`, state/config under
+  `/home/chh/.local/share/codex-mesh/stock`.
+- Explicit owning daemon endpoint from daemon status:
+  `unix:///home/chh/.codex/app-server-control/app-server-control.sock`.
+  Ordinary CLI 0.173.0 / managed daemon 0.174.0; neither replaced nor restarted.
+- Private MCP socket: `/home/chh/.local/share/codex-mesh/stock/mcp.sock`.
+- Destination allowlist is only `/home/chh/gitprojects/codex-mesh`, including its
+  descendants. Merely installing the Skill never enrolls a session.
+- Node and ali Hub use Mesh SHA256
+  `0e6568f5507434687bb48c9c6945cd8bbc9dda7f3c461996975309ad7ccd13a2`, installed
+  in immutable per-hash paths. Added a separate hashed Hub Node credential and
+  restarted only the managed project Hub, after confirming enrolled peers idle.
+  Loopback/SSH transport remains. Existing ascend/gpuplct test Nodes and native
+  packages were not replaced. Runtime manifest records the mixed deployment.
+
+Real verification attached to the ordinary user daemon, creating only two known
+new test threads: `scripts/probe-stock-install.py`, evidence
+`.mesh/stock-install-verified.json`, **9 checks passed**. Native skills/list found
+the Skill; real model turns used global MCP with no per-thread override, joined,
+queried peers, sent a request, auto-woke the recipient, returned 19*23=437 via MCP,
+read the inbox and called leave. The local stock joined count became zero, but
+follow-up Hub verification found a stale advertised test member; see the race
+fix and final acceptance below. No development/private thread was enrolled or read. First run evidence is retained
+as failed/incomplete: the harness inspected content above the message envelope;
+it was interrupted, corrected and rerun, not counted as success.
+
+Checks: Skill quick_validate passed; Python compile passed; cargo fmt --check,
+Clippy all targets with warnings denied and workspace tests passed (39 passed,
+1 ignored). At this first installation checkpoint there were no production Rust changes;
+the subsequent three-entry/race-fix section records the final Rust changes. No
+new upstream patch.
+
+Gaps: ordinary-daemon MCP setup is installed only on ascend, not gpuplct. No
+keyboard TUI acceptance in this unit. Existing loaded clients may need native
+reload/new session. Other working directories need explicit host allowlisting.
+The legacy `deploy-test-cluster.py --apply` provisions its own test credentials
+and binaries; do not use it to reconcile this mixed stock installation: it can
+replace the Hub credential set. Host provisioning is still an operator workflow;
+the installer handles the Skill/MCP registration after Node provisioning. No push.
+
+## 2026-12-05 — Three product entry points and final acceptance
+
+Aligned repository entry points with the requested product boundaries:
+
+1. `codex-mesh hub`: authenticated Mesh service on the public host, loopback with
+   SSH transport. No inference on Hub; direct public TLS is still unverified.
+2. Ordinary Codex: installed `codex-mesh` Skill plus `mesh` MCP; per-host Node is
+   background connection infrastructure attached to the owning native daemon.
+3. `codex-mesh agents`: new standalone read-only cross-node overview, independent
+   of Codex/TUI patches, with complete JSON output via `--json`. It traverses
+   pagination, deduplicates native IDs, preserves native paths and removes terminal
+   control characters from table cells. Pagination is a live view, not a snapshot.
+
+Added docs/PRODUCTS.md as the primary three-entry guide and rewrote README's lead.
+The old native management TUI remains optional. Timed tasks remain out of scope.
+
+Follow-up acceptance exposed an actual race: a delayed full task-state upsert
+could arrive after mesh.leave and re-advertise the left test thread, despite
+joined=0 locally. Task-state notifications now carry `state_only=true`; Hub checks
+existing joined membership in the same transaction and ignores state snapshots
+for unknown/left/archived threads. This flag must be emitted by the updated Node;
+legacy Nodes were not upgraded in this unit. Added a regression covering delayed
+updates after leave/archive, foreign ownership and explicit rejoin.
+
+Final release SHA256 (actual local Node, ali Hub and management command):
+`05ff87f480429f0aaa2a18904392aae402b6d57abdf763c1dfbc44a96b05f3b5`.
+Installed immutable binaries on ascend/ali; restarted only the new stock Node
+and project-managed idle Hub. Global MCP now points at this build. The managed
+`~/.local/bin/codex-mesh` symlink provides the management command. Existing test
+Nodes/native packages and ordinary Codex executables remain their prior builds.
+
+Real final evidence `.mesh/stock-install-final.json`: **10/10 checks passed** on
+ordinary owning daemon 0.174.0, including Hub-side absence of both left test
+threads after late events. Only new test threads
+`01a24470-7788-7b01-930c-150025f853e0` and
+`01a24470-8b4d-7d50-b4f8-83bba8cc4219` were used. The prior ghost was explicitly
+cleaned up using its known test identity before final acceptance.
+
+`.mesh/stock-product-final.json`: management JSON matches actual Hub list exactly,
+**11 enrolled Agents**, ascend/ascend-stock/gpuplct online, stock joined count zero,
+installed Skill equals source, local release/installed/remote Hub digests match.
+No development/private thread enrolled or inspected. Credentials/runtime evidence
+are ignored, not committed.
+
+Final checks: cargo fmt --all --check; Clippy workspace/all targets/locked with
+warnings denied; cargo test workspace/locked **42 passed,1 ignored**; release
+build; Skill quick_validate; Python compile. Added an authenticated loopback
+pagination regression (501 rows) and terminal-output control-character test.
+Host setup is still an operator procedure, not a generic fleet installer; only
+ascend has ordinary-daemon MCP setup. No keyboard TUI acceptance or new remote
+ordinary-Codex enrollment acceptance. No push/publication.

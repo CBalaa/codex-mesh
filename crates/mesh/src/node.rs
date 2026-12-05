@@ -458,8 +458,11 @@ impl Node {
             joined.then_some(agent)
         };
         if let Some(agent) = agent {
-            self.notify("mesh.upsert_agent", json!({"agent":agent}))
-                .await?;
+            self.notify(
+                "mesh.upsert_agent",
+                json!({"agent":agent,"state_only":true}),
+            )
+            .await?;
         }
         Ok(())
     }

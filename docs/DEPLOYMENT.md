@@ -1,5 +1,11 @@
 # Deploy the authorized three-machine test cluster
 
+For the three product entry points and ordinary Codex installation, start with
+[PRODUCTS.md](PRODUCTS.md). This document describes the separate legacy patched
+test fleet. Its `--apply` rewrites Hub credentials from its test identity file.
+The current additional ascend-stock credential is provisioned separately; do not
+run legacy `--apply` to update that mixed installation.
+
 The deployment script installs independent **user** services and a separate
 `codex-mesh` binary. It never replaces `codex`, changes system firewall/SSH policy,
 requests root, copies Codex credentials, or attaches to an existing Codex daemon.

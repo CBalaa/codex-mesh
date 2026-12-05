@@ -1,0 +1,6 @@
+interface:
+  display_name: "Codex Mesh"
+  short_description: "加入 Mesh，发现机器与 Agent，发送消息和读取回复"
+  default_prompt: "Use $codex-mesh to connect this session to Mesh and show available peers."
+policy:
+  allow_implicit_invocation: true

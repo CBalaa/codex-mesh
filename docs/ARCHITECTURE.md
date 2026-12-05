@@ -57,3 +57,13 @@ injection: native user-input role remains visible, and the text header supplies
 provenance rather than a new native authority level. Enqueue uses atomic idle-only
 queue start; steer uses an expected active Turn ID. Default callbacks and result
 notifications cannot trigger a wake loop. See STOCK_CODEX.md for scope and limits.
+
+## Product entry points
+
+The repository exposes three user surfaces: the authenticated Hub service, an
+ordinary Codex MCP adapter plus discoverable `codex-mesh` Skill, and the standalone
+`codex-mesh agents` read-only cluster overview (optional native TUI management).
+The per-host Node is client infrastructure joining the owning native daemon to
+the Hub; it is not a separate Agent identity or scheduler. Overview needs only a
+client credential, follows list pagination, and does not launch Codex or inspect
+private histories. See PRODUCTS.md for provisioning and daily commands.
