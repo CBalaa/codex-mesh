@@ -311,3 +311,26 @@ explicit ambiguous-outcome error. Agent registration is bounded to 1000 per Node
 Audit rows contain time, actor, operation and outcome, never bearer credentials
 or message contents. SQLite WAL persists Nodes, explicit membership, messages,
 create idempotency and audit. Native history stays on the executing Node.
+
+## Ordinary Codex MCP ingress
+
+`codex-mesh mcp --socket /absolute/private/node.sock` serves newline-delimited
+stdio MCP initialize/ping/tools-list/tools-call. Tool calls require the native
+`params._meta.threadId`. Arguments cannot override caller identity. The adapter
+uses one same-user private Unix connection per operation; the local Node validates
+native ownership and explicit joining before forwarding with its own credential.
+Supported tools are join/leave/whoami/list-nodes/list-agents/get-status/get-messages
+and send-message. Send defaults to request/enqueue and generates a message ID when
+none is supplied. Stable caller IDs support idempotent retries.
+
+Local requests are bounded to 1 MiB, 16 concurrent Node handlers and 40-second
+handler deadlines; the adapter uses a 45-second operation timeout. Timeouts do
+not imply a mutation failed. This socket is inside the trusted local OS user
+boundary, not a public multi-tenant identity attestation service.
+
+`stock_message_input` is a separate explicit host compatibility opt-in. Request
+messages may use enqueue or steer with a service-generated header, retaining
+native user-input role. The Hub permits steer only for a recipient advertising
+this opt-in. Native queue IDs/client message IDs are journaled; exact matching
+native history can reconcile completion after missed events. Uncertain native
+mutations are not automatically re-enqueued. See STOCK_CODEX.md for limits.

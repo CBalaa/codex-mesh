@@ -3,6 +3,7 @@ mod artifacts;
 mod bridge;
 mod capabilities;
 mod hub;
+mod mcp;
 mod native_thread;
 mod node;
 
@@ -21,6 +22,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Expose Mesh tools to ordinary Codex through a private local Node socket.
+    Mcp {
+        #[arg(long)]
+        socket: PathBuf,
+    },
     /// Authenticated metadata and session router (loopback only without TLS).
     Hub {
         #[arg(long, default_value = "127.0.0.1:9010")]
@@ -92,6 +98,7 @@ async fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
     match Cli::parse().command {
+        Command::Mcp { socket } => mcp::run(socket).await,
         Command::Hub {
             bind,
             database,

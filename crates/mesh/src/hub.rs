@@ -461,6 +461,7 @@ impl Hub {
         if recipient["membership_status"] != "joined" {
             bail!("recipient has left the cluster");
         }
+        let stock_input = recipient["stock_message_input"] == true;
         let recipient = required(&recipient, "session_id")?;
         let content = p.get("content").context("content required")?;
         if content.to_string().len() > MAX_CONTENT {
@@ -474,10 +475,10 @@ impl Hub {
             bail!("invalid message_type");
         }
         let mode = p["delivery_mode"].as_str().unwrap_or("enqueue");
-        if mode == "steer" {
-            bail!("active-turn peer steering is unavailable; use notify or enqueue");
+        if mode == "steer" && !stock_input {
+            bail!("recipient has not opted into labelled native-input steering");
         }
-        if !matches!(mode, "notify" | "enqueue") {
+        if !matches!(mode, "notify" | "enqueue" | "steer") {
             bail!("invalid delivery_mode");
         }
         let ttl = p["ttl_seconds"].as_u64().unwrap_or(3600);
@@ -1577,6 +1578,14 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
             }
             continue;
         }
+        // Native streaming notifications are local validation+broadcast only.
+        // Process them with backpressure instead of spending request slots: a
+        // burst of token events must not reject a genuine Mesh tool RPC.
+        // Authentication, generation, frame and rate limits still apply.
+        if request.get("id").is_none() && request["method"] == "mesh.node_event" {
+            let _ = hub.answer(&actor, request).await;
+            continue;
+        }
         let Ok(permit) = per_connection.clone().try_acquire_owned() else {
             let _=tx.send(json!({"id":request.get("id"),"error":{"code":-32029,"message":"connection concurrency limit reached"}})).await;
             continue;
@@ -1674,6 +1683,68 @@ mod tests {
         hub.upsert_agent(actor,&json!({"agent":{"session_id":id,"name":"test","cwd":"/tmp/test","task_status":"idle"}})).unwrap();
         id
     }
+    #[tokio::test]
+    async fn native_event_burst_does_not_consume_rpc_slots() {
+        use tokio_tungstenite::tungstenite::{Message as WsMessage, client::IntoClientRequest};
+        let (mut hub, _, _) = fixture();
+        let token = "unit-event-burst-private-node-token";
+        hub.credentials[0].token_sha256 = format!("{:x}", Sha256::digest(token));
+        let hub = Arc::new(hub);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/v1/node", get(ws_node))
+            .with_state(hub);
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut request = format!("ws://{address}/v1/node")
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        // These unit-fixture events have no native history or inference. They use
+        // the explicitly allowed unscoped deprecation notice event.
+        for _ in 0..80 {
+            socket.send(WsMessage::Text(json!({"method":"mesh.node_event","params":{"event":{"method":"deprecationNotice","params":{}}}}).to_string().into())).await.unwrap();
+        }
+        socket
+            .send(WsMessage::Text(
+                json!({"id":"read-after-burst","method":"mesh.list_nodes","params":{}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let message = socket.next().await.unwrap().unwrap();
+                if let WsMessage::Text(text) = message {
+                    let response: Value = serde_json::from_str(&text).unwrap();
+                    assert!(response.get("error").is_none(), "{response}");
+                    if response["id"] == "read-after-burst" {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        socket.close(None).await.unwrap();
+        server.abort();
+    }
+
+    #[test]
+    fn steer_requires_recipient_opt_in_not_sender_claim() {
+        let (hub, a, b) = fixture();
+        let sender = join(&hub, &a);
+        let recipient = join(&hub, &b);
+        let request = json!({"session_id":sender,"recipient_session_id":recipient,"content":"hello","delivery_mode":"steer","stock_message_input":true});
+        assert!(hub.send_message(&a, &request).is_err());
+        hub.upsert_agent(&b,&json!({"agent":{"session_id":recipient,"name":"stock","cwd":"/tmp/test","stock_message_input":true}})).unwrap();
+        assert!(hub.send_message(&a, &request).is_ok());
+    }
+
     #[test]
     fn duplicate_native_identity_cannot_move_between_nodes() {
         let (hub, a, b) = fixture();

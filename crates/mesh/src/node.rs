@@ -28,6 +28,12 @@ pub struct NodeConfig {
     pub app_server_token_file: Option<PathBuf>,
     #[serde(default)]
     pub enable_existing_session_tools: bool,
+    /// Explicit compatibility opt-in: labelled external text uses native user input.
+    #[serde(default)]
+    pub stock_message_input: bool,
+    /// Private same-user MCP ingress, never an operator-token HTTP endpoint.
+    #[serde(default)]
+    pub local_mcp_socket: Option<PathBuf>,
     /// Explicit directory containing only operator-published small artifacts.
     #[serde(default)]
     pub artifact_export_dir: Option<PathBuf>,
@@ -323,6 +329,8 @@ struct Node {
     capabilities: Value,
     turn_admission: tokio::sync::Mutex<()>,
 }
+
+mod stock;
 
 impl Node {
     async fn admit_turn(&self, id: &str) -> Result<()> {
@@ -953,6 +961,13 @@ impl Node {
             }
             "node.join" => {
                 let id = p["session_id"].as_str().context("missing session_id")?;
+                let _mutation = self.mutation.lock().await;
+                if !self.joined(id)? {
+                    ensure!(
+                        self.agents()?.len() < self.config.max_agents,
+                        "Node enrolled-agent capacity reached"
+                    );
+                }
                 if !self.owned(id)? {
                     ensure!(
                         self.config.app_server_endpoint.is_some(),
@@ -1003,11 +1018,18 @@ impl Node {
                         params![id, agent.to_string()],
                     )?;
                 }
-                let agent: Value = serde_json::from_str(&self.db.lock().unwrap().query_row(
+                let mut agent: Value = serde_json::from_str(&self.db.lock().unwrap().query_row(
                     "SELECT agent FROM sessions WHERE session_id=?1",
                     [id],
                     |r| r.get::<_, String>(0),
                 )?)?;
+                if self.config.stock_message_input {
+                    agent["stock_message_input"] = json!(true);
+                    self.db.lock().unwrap().execute(
+                        "UPDATE sessions SET agent=?2 WHERE session_id=?1",
+                        params![id, agent.to_string()],
+                    )?;
+                }
                 self.publish(agent.clone()).await?;
                 Ok(json!({"session_id":id,"agent":agent}))
             }
@@ -1353,6 +1375,9 @@ impl Node {
     }
 
     async fn wake_recipient(&self, session: &str) -> Result<()> {
+        if self.config.stock_message_input {
+            return self.wake_stock_recipient(session).await;
+        }
         if !self.peer_output_supported() {
             return Ok(());
         }
@@ -1630,6 +1655,10 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
             Ok(canonical)
         })
         .collect::<Result<_>>()?;
+    ensure!(
+        !config.stock_message_input || config.app_server_endpoint.is_some(),
+        "stock message input requires explicit attachment to the owning native App Server"
+    );
     validate_url(&config.hub_url)?;
     validate_private_file(&config.token_file)?;
     std::fs::create_dir_all(&config.state_dir)?;
@@ -1662,6 +1691,7 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         ("turn_id", "TEXT"),
         ("acked", "INTEGER NOT NULL DEFAULT 0"),
         ("wake_counted", "INTEGER NOT NULL DEFAULT 0"),
+        ("native_queue_id", "TEXT"),
     ] {
         if !columns.iter().any(|column| column == name) {
             db.execute(
@@ -1703,6 +1733,15 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         capabilities,
         turn_admission: Default::default(),
     });
+    if let Some(path) = &node.config.local_mcp_socket {
+        #[cfg(unix)]
+        node.clone().start_local_mcp(path).await?;
+        #[cfg(not(unix))]
+        bail!(
+            "local MCP sockets currently require Unix: {}",
+            path.display()
+        );
+    }
     tokio::spawn(node.clone().wake_worker());
     let requests_node = node.clone();
     tokio::spawn(async move {
@@ -1797,6 +1836,17 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
                 .unwrap_or("");
             if method == "turn/started" {
                 event_node.busy.lock().await.insert(id.into());
+            }
+            if method == "item/started" || method == "item/completed" {
+                let item = &event["params"]["item"];
+                if item["type"] == "userMessage"
+                    && let Some(message_id) = item["clientId"]
+                        .as_str()
+                        .and_then(|s| s.strip_prefix("mesh:"))
+                    && let Some(turn) = event["params"]["turnId"].as_str()
+                {
+                    let _=event_node.db.lock().unwrap().execute("UPDATE deliveries SET status='started',turn_id=?3 WHERE message_id=?1 AND session_id=?2 AND status IN ('dispatching','native_queued')",params![message_id,id,turn]);
+                }
             }
             if method == "turn/completed"
                 && let Some(turn) = event["params"]["turn"]["id"].as_str()
@@ -1977,8 +2027,9 @@ async fn connection(node: Arc<Node>) -> Result<()> {
     });
     let mut capabilities = node.capabilities.clone();
     capabilities["memory"] = crate::capabilities::memory();
-    capabilities["automatic_peer_wake"] =
-        json!(node.config.auto_wake && node.peer_output_supported());
+    capabilities["automatic_peer_wake"] = json!(
+        node.config.auto_wake && (node.peer_output_supported() || node.config.stock_message_input)
+    );
     capabilities["external_shared_backend"] = json!(node.config.app_server_endpoint.is_some());
     capabilities["artifact_exports"] = json!(node.config.artifact_export_dir.is_some());
     let hello=peer.call("mesh.hello",json!({"protocol_version":1,"node_name":node.config.node_name,
@@ -2104,6 +2155,8 @@ mod tests {
             app_server_endpoint: None,
             app_server_token_file: None,
             enable_existing_session_tools: false,
+            stock_message_input: false,
+            local_mcp_socket: None,
             artifact_export_dir: None,
             allowed_directories: vec![root.join("allowed")],
             max_agents: 16,

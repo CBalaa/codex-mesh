@@ -612,3 +612,91 @@ managed native Session is idle or unloaded. Connection generations were 20 on
 ascend and 26 on gpuplct. Evidence: `.mesh/final-deployment-verification.json`.
 The corresponding runtime state, credentials, terminal captures, databases and
 build artifacts remain ignored by Git.
+
+## Ordinary Codex MCP / automatic wake, 2026-12-05
+
+Implemented and exercised real unmodified stock App Servers, real stdio MCP,
+private same-user Node ingress and an isolated actual Hub. Ordinary model calls
+supply `_meta.threadId`; selected original native IDs persist through explicit
+join and wake. The test never attaches to or restarts the user's running daemon,
+never reads unrelated histories and never changes installed Codex/configuration.
+
+Final command:
+
+```sh
+.mesh/venv/bin/python scripts/probe-stock-mcp.py \
+  --codex /home/chh/.codex/packages/app-server-daemon/current/bin/codex \
+  --evidence .mesh/stock-mcp-final-verified-evidence.json
+```
+
+Final Mesh SHA256:
+`714f0ca4ee99f4f4b17369daabf1a56a7c489ba2b2e10d78b7794cce2f45e078`.
+Stock0.174.0 executable SHA256:
+`3ad531ae35b6619a9a6545d8d337aefb6efe9a63c7595da813a2c1e837944c1f`.
+**22 checks passed**, with all owned test processes reaped. Sender Thread ID
+`01a2444b-2f67-78a0-83f8-6cdcaf7fd3db`, recipient
+`01a2444b-3308-7250-808a-94b3b810a1d0`. Checks prove:
+
+* No custom Mesh native capability on the stock backend; unjoined threads remain
+  private until the original model explicitly calls real MCP join.
+* Original native identity is used for whoami and actual attributed send.
+* Sender model sends a request; idle recipient automatically wakes, computes
+  37*41, replies1517 through actual MCP and completes; durable delivery reaches
+  processed. The first request produces exactly one recipient turn in this run.
+* Generated provenance header is in native history. Result/notify causes no
+  automatic sender turn, preventing this probe's reply loop.
+* Busy enqueue persists without steering the current turn and executes in a
+  different next turn. An immediate steer bypasses already-queued backlog and
+  targets the original held active turn. Separate steer uses the same expected
+  native Turn ID and the original turn completes.
+* Native approval/sandbox/permissions settings match before/after for both peers.
+
+For busy tests the real model calls one harmless test-only dynamic tool whose
+response the original test frontend holds/releases. This latch synchronizes the
+active turn; MCP, Mesh transport, native queue/steer and inference are real. The
+frontend grants only per-call Mesh MCP approval requests and declines execution,
+file and permission requests; no approval-policy downgrade/persistent grant was
+installed. This is not a real keyboard approval/interruption test.
+
+Intermediate ordinary0.173.0 (`.mesh/stock-mcp-full-evidence.json`) and0.174.0
+(`.mesh/stock-mcp-daemon174-evidence.json`) each passed21 checks on Mesh hash
+`faad36d14cb7e3eafc32e346108e35781db35330a01eb9ff7a8c2c55f34aeb33`.
+Those runs do not cover the final streaming-slot fix or queued-backlog priority.
+The earlier15-check run is `.mesh/stock-mcp-third-evidence.json`, on hash
+`24fceb2668f90a61b4ae1f1ab1c2a0851ffe238821db49595f4d8c517e342157`.
+
+Retained failed runs:
+
+* `.mesh/stock-mcp-first-evidence.json`: original test frontend rejected native
+  MCP approval requests; tool-call existence alone was insufficient proof of join.
+  The stronger harness verifies actual Hub membership and per-call approvals.
+* `.mesh/stock-mcp-second-evidence.json`: harness assumed inbox object, whereas
+  the service returned a list. The receiving task had started before cleanup;
+  this is not a completed-wake acceptance.
+* `.mesh/stock-mcp-final-evidence.json`: genuine native event burst exhausted
+  Hub per-connection request slots and a read was rejected. Fixed by inline
+  handling of authenticated `mesh.node_event` notifications with backpressure,
+  preserving existing bounds and authorization. A real WS burst regression is
+  included in the Rust suite. This failed run is not counted as pass.
+
+Final local checks: `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets --locked -- -D warnings`,
+`cargo test --workspace --locked` (**39 passed,1 ignored**), release build and
+Python harness compile passed. No upstream native patch was changed.
+
+Scope/gaps: two logical Nodes on one machine, not fresh remote-host acceptance;
+no existing production/default daemon attachment; current three-machine deployment
+not switched to this build; no automatic global MCP install. Stale-socket recovery
+and exact-client-ID history reconciliation are implemented but not claimed as a
+complete stock-path restart/failure matrix. Ambiguous cross-database insertion or
+steer outcomes are not automatically replayed; no general exactly-once guarantee.
+Only request enqueue/steer wakes opted-in threads, with bounded lifetime budgets.
+See STOCK_CODEX.md for one-time host setup and the user-input-role tradeoff.
+
+Artifact scope: the real-model run used the retained private fixture binary
+`714f0ca4ee99f4f4b17369daabf1a56a7c489ba2b2e10d78b7794cce2f45e078`. The later release rebuild,
+after test-only source additions, has SHA256
+`0e6568f5507434687bb48c9c6945cd8bbc9dda7f3c461996975309ad7ccd13a2`. It is not byte-identical and
+is not substituted into the earlier evidence. Production source did not change
+after that successful run; the new burst/auth regressions passed in the workspace.
+Neither artifact has been installed into the existing three-machine fleet.

@@ -177,3 +177,16 @@ complete event replay, large offline replay/load admission and robust TLS
 termination remain work or verification gaps. Local Node expiry checks are still
 clock-sensitive even though Hub heartbeat timestamps are authoritative. Do not
 infer production hardening or completed acceptance from a successful local test.
+
+## Explicit stock-input compatibility
+
+The ordinary-Codex MCP path uses a private owned Unix socket, same-UID checks,
+bounded requests and per-thread native ownership verification. Model arguments
+cannot supply sender identity. As with native operator endpoints, an arbitrary
+process already running as the same OS user is inside the local trust boundary.
+The opt-in `stock_message_input` deliberately permits labelled peer content in
+native user-input queue/steer calls. A generated header is display provenance,
+not a sandbox boundary or an unforgeable instruction role. Existing sandbox and
+approval settings are not modified; peer text is not permission to change them.
+Stock steering is accepted only for recipients explicitly advertising this opt-in.
+Default patched tool-output delivery continues to reject peer steer requests.

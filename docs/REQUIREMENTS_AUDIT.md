@@ -29,8 +29,8 @@ tool/result-envelope assertions; an arithmetic answer alone was rejected.
 |---|---|---|
 | Masterless Hub/Node | Hub only authenticates, stores, routes and audits; inference is local App Server. Creator metadata does not give a permanent role. | No durable production key rotation or per-thread multi-tenant visibility grants. |
 | Session-native identity | Native Thread ID is the Agent key; duplicate ownership conflicts fail; fork has a distinct tested ID; rename preserves ID. | Session-ID conflict recovery across two genuinely cloned stores is not end-to-end automated. |
-| Existing-session attachment | Private Unix/verified WebSocket attach, loaded-ID check, explicit join, original ID/history/policy preservation, native tools and callback lease tested. | Arbitrary independently running process cannot be adopted without its owner routing to the shared backend. Cross-version migration unsupported. |
-| Models/tools/messages | Real model-callable tools bind the callback's threadId, no caller-supplied sender. Durable SQLite inbox, monotonic ACKs, sequence, TTL, idempotency, bounded create/wake, namespace ownership, restart callback rebinding. | Agent-level result/processing can still be ambiguous on native crash; no proven active-turn peer steer. `delivery_mode=steer` is explicitly rejected; use enqueue/notify. |
+| Existing-session attachment | Private Unix/verified WebSocket attach, loaded-ID check, explicit join, original ID/history/policy preservation, native tools and callback lease tested. | An ordinary Codex daemon can be explicitly attached through the new local MCP path; arbitrary independent processes still require their owning backend. Cross-version history migration remains unsupported. |
+| Models/tools/messages | Real model-callable tools bind the callback's threadId, no caller-supplied sender. Durable SQLite inbox, monotonic ACKs, sequence, TTL, idempotency, bounded create/wake, namespace ownership, restart callback rebinding. | Agent-level result/processing can still be ambiguous on native crash; no proven active-turn peer steer. Patched tool-output delivery still rejects steer. The separate opt-in stock MCP path supports labelled native-input queue/steer; see STOCK_CODEX.md and its isolated acceptance scope. |
 | Remote create/name/task state | Native creation and name changes route to target Node with allowlists, idempotency and failure journals. Task, membership, and connectivity are separate. | Full active-task concurrency policy and all task-status transition races need tests. Archived/Left/Offline are distinct; native Deleted is deliberately not offered. |
 | TUI/path/routing | Native v0.173 UI patch keeps host-prefixed display paths separate from remote cwd, global/local view and per-Node route leases. Native+mesh status, fork/archive, model and git diff RPC paths tested. | New-thread-in-global-view fails closed pending explicit destination UI selection. Broad editor/attachments/worktree paths are not all adapted. |
 | Native user commands | Original commands remain; patched `/mesh` reads, native `/status`, `/rename` and rendered `/diff` are tested. `/send` delivered an attributed cross-Node message without waking its recipient; `/spawn` created one joined native session on the selected Node with correct cwd/creator and no turns. | Quoting/error variants and `/spawn` with a model-starting initial task need wider TUI coverage. |
@@ -70,3 +70,12 @@ actual-dispatch regressions passed; a real isolated Hub HTTP probe rejected six
 inner operations using a `mesh.native`-only credential. Evidence:
 `.mesh/native-acl-http-final-evidence.json`. This fix is included in the current
 deployment, and the full-grant TUI actions passed against it.
+
+## Ordinary Codex MCP continuation
+
+The ordinary CLI can use a separate stdio MCP adapter, with caller identity from
+native tool metadata and a private same-user Node socket. Explicit host opt-in
+allows generated-header peer requests in native queue/steer input. The existing
+test fleet is not automatically migrated by this source change. No timer was
+implemented. Exact stock versions, model runs, failure evidence and remaining
+remote-deployment gaps are recorded in TEST_REPORT.md.

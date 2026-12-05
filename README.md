@@ -79,3 +79,12 @@ Existing sessions are published only after explicit enrollment; the
 explains shared App Server attachment and the opt-in for attaching model tools.
 `codex-mesh local` launches ordinary local Codex without contacting the Hub.
 Read [AGENTS.md](AGENTS.md) before contributing.
+
+## Ordinary Codex through MCP
+
+An additional opt-in path lets an unmodified Codex session use Mesh through a
+private local MCP adapter while its Node attaches to the same native daemon.
+Explicit joins preserve the native thread ID; request messages can wake the
+original thread through the native queue, with generated source headers.
+See [ordinary Codex setup and delivery semantics](docs/STOCK_CODEX.md).
+This build does not automatically switch the existing test deployment.

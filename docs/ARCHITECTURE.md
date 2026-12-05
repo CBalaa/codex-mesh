@@ -40,3 +40,20 @@ MVP security boundary: trusted operators and separately authenticated peer Nodes
 Remote creates are bounded and restricted to canonical destination directories;
 no permission mutation or deletion by Agent tools. Credentials reside in mode-0600
 runtime files and are never logged or copied from Codex authentication storage.
+
+## Stock Codex MCP compatibility
+
+A separately configured Node can attach to an ordinary native daemon and expose a
+private same-user Unix socket to the stdio MCP adapter. Codex adds threadId to MCP
+call metadata; the adapter passes this identity over the protected local socket,
+and Node verifies native ownership and explicit enrollment. No Hub operator token
+is exposed to model calls. This is a trusted-local-user boundary, not cryptographic
+attestation against arbitrary processes running as that same user.
+
+Host opt-in `stock_message_input` enables labelled peer requests through native
+user-input queue/steer machinery. Header fields are generated from the authenticated
+Hub envelope. This intentionally differs from patched correlated tool-output
+injection: native user-input role remains visible, and the text header supplies
+provenance rather than a new native authority level. Enqueue uses atomic idle-only
+queue start; steer uses an expected active Turn ID. Default callbacks and result
+notifications cannot trigger a wake loop. See STOCK_CODEX.md for scope and limits.

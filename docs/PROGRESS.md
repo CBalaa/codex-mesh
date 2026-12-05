@@ -219,3 +219,57 @@ Both Nodes are online (ascend generation 20, gpuplct generation 26), with all
 managed native Sessions idle or unloaded. Evidence:
 `.mesh/final-deployment-verification.json`. The local final commit will include
 source, reproducible patches, scripts and documentation, not private evidence.
+
+## Ordinary Codex MCP and native-input wake, 2026-12-05 03:45 UTC
+
+The user explicitly accepted generated-header peer messages through native user
+input, with separate Tab-like enqueue and Enter-like steer semantics. Timers are
+out of scope. Implemented `codex-mesh mcp --socket`, protected same-user Node
+socket ingress, explicit original-thread join, list/query/inbox/send tools and
+opt-in `stock_message_input` delivery. MCP sender identity comes from native
+`params._meta.threadId`; model sender overrides are rejected. The Node verifies
+loaded ownership/canonical cwd; join now also enforces Node capacity. No installed
+Codex binary, global Codex configuration or running default daemon was changed.
+
+Stock enqueue journals native queue IDs and uses atomic idle-only queue start.
+Native client IDs bind messages to turns and recorded history can reconcile missed
+completion events. Ambiguous mutations never automatically re-enqueue. Steer uses
+an expected active Turn ID, is accepted only for opted-in recipients, and outranks
+queued backlog. Notifications and reply/result messages do not auto-wake. Lifetime
+wake budgets and local sandbox/approvals remain in force. Header provenance does
+not create a separate native permission role; this is an explicit compatibility
+tradeoff, documented in STOCK_CODEX.md.
+
+Real model acceptance on ordinary official 0.173.0 and 0.174.0 backends passed
+21 checks each on intermediate Mesh hash
+`faad36d14cb7e3eafc32e346108e35781db35330a01eb9ff7a8c2c55f34aeb33`.
+Final 0.174.0 acceptance passed 22 checks, including steer past queued backlog,
+on Mesh hash `714f0ca4ee99f4f4b17369daabf1a56a7c489ba2b2e10d78b7794cce2f45e078`.
+Evidence `.mesh/stock-mcp-final-verified-evidence.json` records exact stock hash,
+new native thread IDs and cleanup. All test-owned processes were reaped. These
+were two local logical Nodes/private shared App Servers, NOT a new cross-machine
+stock-daemon acceptance or keyboard TUI test. The existing development daemon was
+only queried with `daemon version`, revealing CLI0.173/daemon0.174; no attachment
+or lifecycle change was performed on it.
+
+Earlier retained runs exposed test-frontend MCP approval handling, inbox list
+shape, and a real Hub concurrency defect: streaming notifications could consume
+all32 routed-request slots. Native node-event notifications now receive inline
+validation/broadcast with backpressure, retaining authentication, generation,
+frame and rate limits. An actual loopback WS burst regression passed. Initial
+failed run evidence remains; do not call those successful.
+
+Final workspace tests:39 passed,1 ignored; formatter and Clippy with warnings
+denied passed, release built, Python harness compiled. Existing three-machine
+services remain on their prior deployed hash, not this new build. One-time
+per-host Node/daemon setup and MCP registration, new cross-machine acceptance,
+stock-path restart/ambiguity stress and actual interactive approvals remain work.
+No source-native patches changed; no push/publication performed.
+
+Artifact scope: the real-model run used the retained private fixture binary
+`714f0ca4ee99f4f4b17369daabf1a56a7c489ba2b2e10d78b7794cce2f45e078`. The later release rebuild,
+after test-only source additions, has SHA256
+`0e6568f5507434687bb48c9c6945cd8bbc9dda7f3c461996975309ad7ccd13a2`. It is not byte-identical and
+is not substituted into the earlier evidence. Production source did not change
+after that successful run; the new burst/auth regressions passed in the workspace.
+Neither artifact has been installed into the existing three-machine fleet.
