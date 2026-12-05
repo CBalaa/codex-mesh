@@ -5,7 +5,7 @@ For npm 0.2.0 users, use `codex-mesh setup` and `codex-mesh doctor`; see
 operators and existing deployments. Do not run it over an npm-managed Skill.
 
 This is an opt-in compatibility path for the unmodified Codex CLI and its shared
-App Server/daemon. The Mesh management TUI is optional. No timer/scheduler is
+App Server/daemon. No timer/scheduler is
 included. Validation scope and exact builds are recorded in TEST_REPORT.md.
 
 ## One-time host configuration

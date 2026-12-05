@@ -1,5 +1,10 @@
 # Progress
 
+Current scope, 2026-12-05: remove the standalone `codex-mesh tui` launcher while
+retaining Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native routing
+infrastructure. Earlier dated TUI implementation/deployment entries below are
+historical evidence, not current command availability or new acceptance results.
+
 2026-12-04: project started from an empty Git repository. Original objective read
 in full. Environment survey complete (docs/ENVIRONMENT.md). Upstream source fetched
 under ignored upstream/codex; baseline research in progress. Native binaries have
@@ -690,3 +695,71 @@ layout and logout. Backend checks verified actual file/DB deletion, Node 401 and
 connection closure. No native model/daemon or production fleet was touched;
 fake transport Agents mean native-history behavior was not re-accepted here.
 No npm publication, remote deployment or Git push occurred.
+
+## 2026-12-05 — standalone management TUI launcher removed
+
+Read AGENTS.md, this progress log, ARCHITECTURE.md and the original objective
+before implementation. Reported the code-search dependency findings before
+editing: `Command::Tui` was the only production caller of `bridge::listen` and
+`viewer_node_id`; `scripts/native-router-probe.py` independently calls `/v1/app`,
+and lifecycle/recovery/existing-session probes independently call `mesh.native`.
+
+Removed `codex-mesh tui`, its exclusive CLI arguments, viewer discovery,
+subprocess/token/environment setup and bridge startup/teardown. Deleted the
+exclusive terminal harness `scripts/native-tui-smoke.py` and its pinned pyte
+dependency list `scripts/requirements-tui.txt`. Removed active launcher/shortcut
+instructions and optional-TUI product claims. Historical TUI evidence is retained
+and explicitly labelled; it is not current command availability.
+
+Retained Hub/web dashboard, browser node authorization, Node, ordinary Codex
+MCP/Skill, setup/doctor, agents, messaging/wake, all other Rust subcommands and
+existing permission boundaries. `/v1/app`, native router/global listing,
+approval/request correlation, `mesh.native`, App Server integration and upstream
+patches/build scripts are unchanged. `bridge.rs` and its authentication/proxy
+tests remain; its now-unused production module has a scoped `dead_code` allowance
+with an explicit reason. Further bridge or native UI patch cleanup is separate
+future work and was not performed.
+
+Final measured checks: `cargo fmt --all --check`, locked all-target Clippy with
+`-D warnings`, locked workspace tests (**49 passed, 1 opt-in ignored**), release
+build, **19/19 npm tests**, Python syntax, Skill validation and diff checks passed.
+The rebuilt local npm tarball passed **50/50** isolated global/npx/browser/model
+checks, including six new help/rejected-command assertions, setup/doctor recovery,
+ordinary native MCP eight-tool discovery, genuine query/send/wake/reply/inbox/leave
+and Hub-side membership cleanup. Node admission HTTP passed **20/20**; the actual
+empty-Hub dashboard passed **11/11** Chromium checks. Supplemental Rust CLI/RPC
+checks passed, including removal rejection and retained `/v1/app` authentication
+and destination resolution. Packaged agents JSON/table pagination passed against
+a clearly synthetic 501-row endpoint, preserving native paths.
+
+Actual environment: Linux x86_64/glibc 2.35, Rust 1.95.0, Node 24.19.0, npm
+11.17.0, ordinary CLI/isolated owning daemons 0.174.0. Test Nodes/private daemons
+were stopped and the uniquely managed systemd unit removed; daily daemon remains
+running. No installed Codex, daily Skill/MCP, remote Hub or fleet was upgraded.
+No npm publication, Git push or remote deployment occurred. Private evidence is
+under ignored `.mesh/tui-removal/`; exact artifact hashes and test limits are in
+TEST_REPORT.md. No new three-host acceptance, native patch rebuild/replay,
+production TLS or full retained native-router model/approval suite was run.
+
+## 2026-12-05 — merged web management and TUI removal
+
+Merged local commit `7ed6fe0` (web sessions, setup names, real management deletion,
+node/Agent hierarchy and dashboard copy cleanup) with detached-worktree commit
+`07a01db` (standalone TUI launcher removal). Both source changes are retained.
+The only conflicts were concurrent append-only sections in PROGRESS.md and
+TEST_REPORT.md; both dated evidence records were preserved.
+
+Validation on the combined tree: formatter and locked warning-denied all-target
+Clippy passed; **53 Rust tests passed / 1 conditional ignored**, **21 npm tests
+passed**, and the release build passed. All eight upstream patches and 70 touched
+files still match the pinned baseline. The rebuilt CLI omits `tui` and rejects
+`tui --help` with exit 2. Real isolated Rust Hub/Chromium management acceptance
+passed **11 orchestration checks and all 16 browser subchecks**; evidence is
+`.mesh/web-management-merge.json`. The merged release executable SHA-256 is
+`35fae177e86ff9ee086cbad50bcf1120107c36e49962aecb2408648cfa567530`.
+
+The merged management acceptance uses a fake transport Node and no Codex
+daemon/model/native history; PTY setup stops before approval/service installation.
+Earlier branch-specific model/package evidence is not relabelled as a new merged
+model acceptance. No three-host run, npm publication, remote deployment or Git
+push was performed for this merge.

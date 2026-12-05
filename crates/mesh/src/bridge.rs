@@ -20,7 +20,6 @@ struct Bridge {
 }
 
 /// Keep the native client's ephemeral loopback transport out of ambient proxies.
-/// This is passed only to the TUI subprocess; Node model/provider settings are unchanged.
 pub fn loopback_no_proxy(existing: Option<&str>) -> String {
     let mut entries: Vec<&str> = existing
         .unwrap_or_default()

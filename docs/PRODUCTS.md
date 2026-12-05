@@ -12,7 +12,7 @@ Codex Mesh 的日常入口是服务端、普通 Codex 接入、集群管理工�
 | --- | --- | --- |
 | Mesh 服务端 | `codex-mesh hub` | 公网服务器上的集群维护者 |
 | 普通 Codex 接入 | `codex-mesh node` 本机桥接、`codex-mesh mcp`、`codex-mesh` Skill | 每台工作机器上的普通 Codex |
-| 集群管理工具 | `codex-mesh agents`；可选原生管理 TUI | 需要查看全网 Agent 的用户 |
+| 集群管理工具 | `codex-mesh agents` | 需要查看全网 Agent 的用户 |
 
 ## 1. 部署服务端
 
@@ -135,7 +135,3 @@ codex-mesh agents --hub http://127.0.0.1:19010 \
 它遍历 Hub 分页并按原生 ID 去重，覆盖所有已登记成员，包含离线节点的成员。
 分页间成员可能发生变化；这是实时视图，不是原子快照。退出和归档会话不会
 出现在默认成员列表中。管理列表不会自动替用户读取每个 Agent 的聊天历史。
-
-需要原生 command center 和交互管理时，可选用 `codex-mesh tui`。
-该路径的扩展界面依赖单独构建的 native package；普通 Codex 的 MCP/Skill
-和 `agents` 查看命令都不依赖这份补丁。
