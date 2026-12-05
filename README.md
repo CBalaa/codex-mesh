@@ -148,3 +148,8 @@ Building alone does not install the Skill, register MCP or switch a deployment.
 凭据仅保留在页面内存中；支持搜索、分页和刷新。Hub 仍监听回环地址，
 公网域名由 HTTPS 反向代理承接。配置模板与验收步骤见
 [PUBLIC_HUB.md](docs/PUBLIC_HUB.md)。真实域名、TLS 和公网连通性需分别验证。
+
+For an explicitly chosen daemon outside the default verified version range, use
+`codex-mesh setup --skip-daemon-version-check`. The choice persists for setup and
+doctor; `setup --check-daemon-version` restores checking. Socket security and
+runtime checks remain enabled. See [installation options](docs/INSTALL.md).

@@ -553,3 +553,19 @@ Nginx/Caddy/certificate configuration was found. No public listener or certifica
 was invented. Need actual hostname/DNS plus an authorized way to configure 80/443.
 Caddy config validates locally; real external trusted TLS/WS remains unverified.
 No 0.3.0 npm publication or Git push occurred.
+
+## 2026-12-05 — explicit daemon version opt-out
+
+Added setup flags `--skip-daemon-version-check` and `--check-daemon-version`,
+mutually exclusive. The private installation record persists
+`skipDaemonVersionCheck`; repeat setup and doctor reuse it, and doctor explicitly
+labels the skipped gate. Default remains checked. Version rejection now suggests
+the opt-out flag. No socket ownership/mode, daemon discovery, actual Node/MCP,
+sandbox or approval checks were removed. No native daemon restart/update occurs.
+
+Isolated fake Codex reports and real private Unix sockets exercise 0.172 rejection
+by default, explicit opt-out, supported versions, stopped daemon/socket rejection
+and saved-policy restore. All 8 npm tests pass; full fmt/Clippy/Rust pass (45+1
+conditional ignore). Repacked unreleased 0.3.0 and verified global/npx help and
+conflicting-flag rejection. Not a full 0.172 model/wake compatibility acceptance;
+that daemon version remains unverified. No npm publish or remote changes.

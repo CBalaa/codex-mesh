@@ -199,3 +199,23 @@ npx against the same local artifact. See the repository docs/TEST_REPORT.md for 
 credential, separate from per-node setup credentials. For verified HTTPS domain
 access, Caddy reverse proxy, external checks and current privilege prerequisites,
 see [PUBLIC_HUB.md](PUBLIC_HUB.md). HTTP remains loopback-only.
+
+## Optional daemon version gate
+
+Default setup accepts measured daemon versions 0.173.x/0.174.x. To explicitly try
+another daemon version without upgrading/restarting it, run:
+
+```sh
+codex-mesh setup --skip-daemon-version-check
+codex-mesh doctor
+```
+
+The boolean policy is saved as `skipDaemonVersionCheck` in the private
+`installation.json`; subsequent setup and doctor reuse it. Doctor labels the
+skipped version check explicitly. Re-enable the default with
+`codex-mesh setup --check-daemon-version`. Both flags work with non-interactive
+setup; they are mutually exclusive. Only the version gate is bypassed: running
+daemon discovery, private owned socket checks, actual Node startup/connectivity,
+MCP and all sandbox/approval rules still apply. This does not certify 0.172.0
+native queue/steer compatibility. Use an actual project allowlist rather than
+accepting Downloads unless that is the intended workspace.

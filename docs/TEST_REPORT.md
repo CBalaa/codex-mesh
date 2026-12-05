@@ -981,3 +981,22 @@ the earlier 0.2.0 model acceptance is not relabelled as a new-version run. Publi
 npm remains 0.2.0 and setup enforces an exact Hub/package version match: use the
 local 0.3.0 artifact pending a deliberate release. Do not point stock 0.2.0 setup
 at the upgraded Hub and claim compatible onboarding.
+
+## 2026-12-05 — daemon version configuration acceptance
+
+npm suite: 8 passed. New tests use a simulated Codex executable and actual
+isolated Unix sockets: unknown daemon 0.172.0 defaults to refusal, opt-out returns
+its actual version, 0.174.0 passes by default, stopped daemon/unsafe socket and
+socket-directory modes still fail. Policy tests cover default, persisted skip,
+repeat use and explicit restoration. These are setup/version-policy tests, not
+actual daemon 0.172 native queue/steer validation. No model calls were made.
+
+cargo fmt --all --check, all-target locked Clippy warnings denied and workspace
+locked tests passed: 45 passed, 1 ignored. Rust executable unchanged.
+Actual pack/global-install help/npx help and conflicting flags rejection passed.
+Updated unreleased archive `artifacts/npm/balababa-codex-mesh-0.3.0.tgz`:
+5,679,571 bytes, SHA256
+`760cd2afbb7d37d07f5722d2b6006511d5bf8b3a94ec0e007a1fb8b86286a02f`.
+Evidence: ignored `.mesh/npm-daemon-optout-smoke.json`. Earlier 0.3.0 archive
+hashes refer to their historical contents. No Hub or user daemon service changes,
+no npm publication. Full setup against an actual 0.172 daemon is still pending.
