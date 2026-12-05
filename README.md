@@ -35,11 +35,11 @@ see [artifact exports](docs/ARTIFACTS.md).
 普通用户不需要 Rust、源码仓库或本地编译。目前已打包平台为 Linux x86_64、
 glibc >=2.35，Node.js >=24.19.0；其他平台会明确报错。
 
-npm 包名为 **`@codex-mesh/cbalaa`**（npm 要求使用小写，对应产品名称 CBalaa）。
-当前尚未发布，scope 发布权限尚未验证；先安装本地产物：
+npm 包名为 **`@balababa/codex-mesh`**，使用维护者个人 scope。
+正式发布前可安装本地产物；发布后可运行 `npm install -g @balababa/codex-mesh@0.2.0`：
 
 ```sh
-npm install -g /absolute/path/codex-mesh-cbalaa-0.2.0.tgz
+npm install -g /absolute/path/balababa-codex-mesh-0.2.0.tgz
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -54,7 +54,7 @@ codex
 同一个本地 tarball 可用于 npx 按需启动 MCP：
 
 ```sh
-npx --yes --package=/absolute/path/codex-mesh-cbalaa-0.2.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.2.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh/mcp.sock
 ```
 

@@ -904,3 +904,15 @@ local-tarball npx version execution passed. npm tests: 4 passed; whitespace chec
 passed. Evidence: ignored `.mesh/npm-cbalaa-smoke.json`. This change only renames
 the package and updates documentation/Skill setup references; the Rust executable
 is unchanged. No additional model inference or fleet changes were needed.
+
+## 2026-12-05 — personal-scope artifact acceptance
+
+Package: `@balababa/codex-mesh@0.2.0`.
+Artifact: `artifacts/npm/balababa-codex-mesh-0.2.0.tgz`, 5,672,708 bytes.
+SHA256: `caa6423ed72d18ffdd541054549ced29bd2234a22d8b262e965597567c3466d9`.
+Actual npm pack, metadata/no-lifecycle-script inspection, isolated global install
+and local-tarball npx version execution passed. npm tests: 4 passed. Evidence:
+ignored `.mesh/npm-personal-smoke.json`. Rust binary is unchanged; earlier
+real-model evidence remains attributed to its original archive. The prior
+organization-scope publish attempt failed with `Scope not found` after auth;
+this local acceptance does not claim registry publication success.

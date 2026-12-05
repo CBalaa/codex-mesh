@@ -491,3 +491,13 @@ references, retaining prior acceptance names and digests as historical evidence.
 Rebuilt with npm pack and verified the renamed artifact through isolated global
 installation and npx; all four npm tests pass. Rust binary/version and runtime
 behavior are unchanged. See TEST_REPORT.md for the new artifact digest.
+
+## 2026-12-05 — personal npm scope selected
+
+The operator selected `@balababa/codex-mesh@0.2.0` after authenticated publication
+under `@codex-mesh/cbalaa` failed with `Scope not found`. Updated active package,
+README, install and Skill references; retained historical acceptance records.
+Repacked and passed isolated global installation, local-tarball npx version
+execution, metadata checks and all four npm tests. Rust/runtime code is unchanged.
+Publication is authorized and will use this exact verified tarball; registry
+success is not implied by these local checks.
