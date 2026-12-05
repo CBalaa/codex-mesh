@@ -593,3 +593,52 @@ npm artifact was repacked/published for this source-only change.
 Validation: Node syntax check and 8 existing npm tests passed; cargo fmt,
 all-target locked Clippy with warnings denied, and workspace tests passed
 (45 passed, 1 conditionally ignored). No new live setup was performed.
+
+## 2026-12-05 — browser-authorized node onboarding (0.4.0 source)
+
+Added a browser approval path to ordinary interactive `codex-mesh setup`. The
+existing management credential is reused and gains `can_enroll_nodes` only via
+an explicit Hub-host `credentials allow-node-enrollment --credentials PATH
+--name NAME` command. No second management Token is created. First setup emits a
+short-lived activation link and confirmation code; the operator verifies the
+machine metadata/code and approves in a browser. CLI creates an independent Node
+Token and claim secret locally, sends only their SHA-256 hashes to the Hub, polls,
+validates node admission, writes mode-0600 credentials and resumes existing
+setup. Session joining remains an explicit later MCP call.
+
+Hub requires a trusted `--public-url` origin (HTTPS except loopback HTTP), never
+uses forwarded host headers, and stores durable enrollment records in SQLite.
+Approval registration shares the credential issuer's lock/atomic write path.
+`approving` records recover interrupted writes across Hub restart; unrecoverable
+credential repair leaves the request pending for later retry without blocking
+Hub startup. Bodies are bounded, public status exposes only self-reported machine
+name/hostname/code/expiry/status, claim operations require a separate random
+secret, and endpoints use no-store plus bounded in-memory rate windows. Browser
+management Token exists only in memory and an Authorization header.
+
+Validation on the actual Linux x64/glibc 2.36, Node 24.19, Codex daemon 0.174.0
+environment: Rust workspace **49 passed, 1 conditional ignored**; Node suite
+**19/19 passed**; fmt, warning-denied Clippy, Skill validation and syntax/diff
+checks passed. A real local Hub HTTP probe passed **20/20** checks: manager default
+deny, explicit permission, token preservation, wrong code, independent node
+identity, unapproved admission rejection, URL/body/hash secrecy, response-loss
+retry, rate limit, approval/restart/completion recovery and no automatic joins.
+A real Chromium test on the isolated packaged Hub performed the actual browser
+approval as part of global-install acceptance; npx MCP initialize and all 8 tools
+passed. Full real model/daemon run used new isolated native daemons and sessions,
+not development or private sessions: Skill discovery, browser setup, explicit
+join, sends, auto wake, replies, inbox read, leave/Hub cleanup and setup/doctor
+recovery all passed (**44/44 recorded checks on the final packaged digest**, no mock model). Exact package SHA-256 is `211a840c79bd90f9f1396045c7a85c904dd94b6bc49f15b761edd52da29617c4`;
+tarball and evidence are in ignored `.mesh/` and `artifacts/npm/`; no
+secret/runtime/test data enters Git. This evidence includes the two isolated
+native test thread IDs and should be kept private with the `.mesh/` directory.
+
+Package/Rust/Skill source version is **0.4.0**; a local 5.76 MB tarball was built
+and global/npx tested. npm registry remains at 0.3.0 as of this turn: 0.4.0 was
+not published. No remote Hub was changed and no Git push occurred. PUBLIC_HUB.md
+and INSTALL.md document the required intentional Hub upgrade and permission
+command. Existing exact Hub/package version check remains; upgrade Hub and client
+together. Remaining limitations: metadata is self-reported, rate limits reset on
+Hub restart and are not distributed, Hub needs a verified TLS reverse proxy for
+public use, older 0.3 clients cannot use this enrollment path, and actual
+production-domain TLS/browser admission was not performed.

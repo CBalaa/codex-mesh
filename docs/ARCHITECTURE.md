@@ -100,3 +100,38 @@ clears rows/state and ignores late responses. CSP, no-store, frame denial and
 textContent rendering constrain browser exposure. There is no browser enrollment,
 message mutation, model scheduling or private history API. A verified HTTPS proxy
 must front the still-loopback-only Hub for public domain use.
+
+## Browser-authorized node admission (0.4.0)
+
+Interactive first setup prints a short-lived `/activate/<request-id>` link and
+confirmation code. The existing management credential can approve only after the
+Hub operator explicitly enables its `can_enroll_nodes` flag; existing `client`
+role/default operation grants never imply this new permission. No new management
+Token is introduced. The dashboard still reads metadata; the separate activation
+page can approve/deny node admission, never enroll a Codex thread or run inference.
+
+CLI generates a random per-machine Node Token and independent claim secret,
+fsyncs private resumable state, and sends only their SHA-256 hashes. Hub persists
+the request, fixed Node UUID and code in SQLite. Approvals transition through
+`approving` before an idempotent credential-file update using the issuer's lock
+and atomic replacement. Restart recovery and authenticated polling repair an
+interrupted update; one failed credential provisioning leaves its request for
+repair without preventing the Hub from serving other traffic. Hub never stores
+or returns plaintext Node Tokens. The approved CLI validates admission, atomically
+saves its token and confirms completion before continuing setup.
+
+Links use explicit validated Hub `--public-url`, not forwarded Host headers.
+Only HTTPS origins or loopback HTTP are allowed. Requests expire after 10 minutes;
+approved credentials remain recoverable. URLs expose neither manager credentials
+nor claim secrets. Public metadata contains only self-reported machine information,
+code, expiry and status. Claim-bearing polls/completion are separate from
+manager-authorized approval, have bounded bodies and rate limits, and use no-store.
+The browser keeps manager authentication in memory only. CLI revalidates activation
+URLs against its configured origin and exact request path before opening them.
+
+Pending client records survive clean interruption; unclean termination retains
+the existing explicit stale-lock repair. File-based and saved-node credentials
+remain supported. Non-interactive setup never waits for human browser approval.
+Existing exact Hub/package release checks remain in place (protocol version 1);
+0.3 clients must be deliberately upgraded before 0.4 setup. No public deployment,
+publication or ordinary daemon restart is an implicit part of upgrading packages.

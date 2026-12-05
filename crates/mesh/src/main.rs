@@ -53,6 +53,9 @@ enum Command {
         database: PathBuf,
         #[arg(long)]
         credentials: PathBuf,
+        /// External HTTPS origin used for browser node enrollment links.
+        #[arg(long)]
+        public_url: Option<String>,
     },
     /// Join this machine to a Hub, without exposing a local App Server port.
     Node {
@@ -127,7 +130,8 @@ async fn main() -> Result<()> {
             bind,
             database,
             credentials,
-        } => hub::run(bind, database, credentials).await,
+            public_url,
+        } => hub::run(bind, database, credentials, public_url).await,
         Command::Node { config } => node::run(config).await,
         Command::Tui {
             hub,

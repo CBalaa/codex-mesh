@@ -25,6 +25,9 @@ use std::{
 use tokio::sync::{RwLock, broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
+#[path = "enrollment.rs"]
+mod enrollment;
+
 const MAX_FRAME: usize = 512 * 1024;
 const MAX_CONTENT: usize = 64 * 1024;
 const NODE_TIMEOUT: i64 = 35;
@@ -47,6 +50,8 @@ struct Credential {
     /// Explicit operation grants. Omitted grants the MVP peer operations, never deletion/permission changes.
     #[serde(default)]
     operations: Option<Vec<String>>,
+    #[serde(default)]
+    can_enroll_nodes: bool,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +73,8 @@ struct Pending {
 
 struct Hub {
     db: Mutex<Connection>,
+    public_url: Option<String>,
+    enrollment_limits: Mutex<HashMap<String, (i64, u32)>>,
     credentials: Vec<Credential>,
     credentials_file: Option<PathBuf>,
     nodes: RwLock<HashMap<String, NodeConnection>>,
@@ -119,6 +126,7 @@ impl Hub {
     fn open(db_path: PathBuf, credentials: Credentials) -> Result<Self> {
         let db = Connection::open(db_path)?;
         db.busy_timeout(Duration::from_secs(5))?;
+        enrollment::initialize(&db)?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS nodes (
               node_id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL DEFAULT '',
@@ -175,6 +183,8 @@ impl Hub {
         let (events, _) = broadcast::channel(256);
         Ok(Self {
             db: Mutex::new(db),
+            public_url: None,
+            enrollment_limits: Mutex::new(HashMap::new()),
             credentials: credentials.credentials,
             credentials_file: None,
             nodes: RwLock::new(HashMap::new()),
@@ -1664,7 +1674,12 @@ async fn node_check(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response
     }
 }
 
-pub async fn run(bind: SocketAddr, db: PathBuf, credentials: PathBuf) -> Result<()> {
+pub async fn run(
+    bind: SocketAddr,
+    db: PathBuf,
+    credentials: PathBuf,
+    public_url: Option<String>,
+) -> Result<()> {
     if !bind.ip().is_loopback() {
         bail!(
             "Hub plaintext listener must bind loopback; use SSH tunnels or a verified TLS reverse proxy"
@@ -1681,10 +1696,15 @@ pub async fn run(bind: SocketAddr, db: PathBuf, credentials: PathBuf) -> Result<
     let grants: Credentials = serde_json::from_slice(&std::fs::read(&credentials)?)?;
     let mut hub = Hub::open(db, grants)?;
     hub.credentials_file = Some(credentials);
+    hub.public_url = public_url
+        .map(|url| enrollment::validate_public_url(&url))
+        .transpose()?;
+    enrollment::recover(&hub)?;
     let hub = Arc::new(hub);
     tokio::spawn(hub.clone().maintenance());
     let app = Router::new()
         .merge(crate::web::router())
+        .merge(enrollment::router())
         .route(
             "/health",
             get(|| async { Json(json!({"service":"codex-mesh","protocol_version":1,"version":env!("CARGO_PKG_VERSION")})) }),
@@ -1716,6 +1736,7 @@ mod tests {
                     node_id: Some(first.clone()),
                     name: "one".into(),
                     operations: None,
+                    can_enroll_nodes: false,
                 },
                 Credential {
                     token_sha256: "b".repeat(64),
@@ -1723,6 +1744,7 @@ mod tests {
                     node_id: Some(second.clone()),
                     name: "two".into(),
                     operations: None,
+                    can_enroll_nodes: false,
                 },
             ],
         };
@@ -1940,6 +1962,7 @@ mod tests {
                 node_id: None,
                 name: "native-only".into(),
                 operations: Some(vec!["mesh.native".into()]),
+                can_enroll_nodes: false,
             },
             generation: None,
             controller: None,
@@ -1982,6 +2005,7 @@ mod tests {
                 node_id: None,
                 name: "native-only".into(),
                 operations: Some(vec!["mesh.native".into()]),
+                can_enroll_nodes: false,
             },
             generation: None,
             controller: Some("restricted-controller".into()),

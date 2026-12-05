@@ -1024,3 +1024,33 @@ npm artifact was repacked/published for this source-only change.
 Validation: Node syntax check and 8 existing npm tests passed; cargo fmt,
 all-target locked Clippy with warnings denied, and workspace tests passed
 (45 passed, 1 conditionally ignored). No new live setup was performed.
+
+## 2026-12-05 — 0.4.0 browser node authorization
+
+Local untracked evidence (private): `.mesh/npm-browser-040-first.json`,
+`.mesh/enrollment-http-040.json`. The npm integration run builds/installs the
+local tarball globally and uses npx; a real Chromium browser approves the second
+isolated test Node against the actual packaged Rust Hub. It then runs normal
+real isolated Codex daemons and model sessions. **44/44 recorded checks passed on the final tarball SHA-256 `211a840c79bd90f9f1396045c7a85c904dd94b6bc49f15b761edd52da29617c4`**,
+covering approval/setup, Skill discovery, MCP initialize/eight tools, no autojoin,
+real explicit join, real inter-session send, automatic wake, response, inbox,
+leave and Hub membership cleanup. Real model used; this does not touch the
+current developer session or existing session history. Both test threads and
+runtime live only in ignored private `.mesh` evidence/runtime storage.
+
+`probe-enrollment-http.py` uses the actual Rust binary and loopback HTTP without
+models or enrolled sessions. **20/20** checks passed for public URL/body bounds,
+strict JSON fields, no-store, public metadata minimization, no link-based claim,
+manager permission default-off and explicit enable, idempotent grants/approval,
+wrong-code denial, Node authentication before/after approval, fixed identity,
+restart and completion recovery, no plaintext grant/log leakage, no Hub members
+and poll rate limit. The handler also has Rust tests for deny/cancel/expiry,
+wrong claim, failed capacity recovery, parallel-file locking and origin validation.
+
+Node unit tests **19/19**, Rust workspace **49 passed / 1 conditional ignored**,
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked --
+-D warnings`, Skill validation, JS/Python syntax and `git diff --check` passed.
+The global and npx acceptance is against an unpublished local 0.4.0 tarball, not
+npm registry publication. Public production Hub/Caddy upgrade and external TLS
+browser admission are explicitly not tested. Self-reported host metadata is not
+cryptographic machine attestation; in-memory rate limits reset after Hub restart.

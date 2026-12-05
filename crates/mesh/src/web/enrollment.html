@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Codex Mesh · 授权机器接入</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/enrollment.css">
+  <script src="/enrollment.js" defer></script>
+</head>
+<body>
+  <header><a class="brand" href="/">M<span>Codex Mesh</span></a><span class="badge">机器接入授权</span></header>
+  <main>
+    <section class="intro"><p class="eyebrow">NODE AUTHORIZATION</p><h1>批准这台机器接入。</h1><p>核对终端中的确认码，再使用现有的管理 Token 批准。</p></section>
+    <p id="status" role="status" aria-live="polite">正在读取授权申请……</p>
+    <section class="panel" id="request-panel" hidden>
+      <h2>待接入机器</h2>
+      <dl><dt>机器名称</dt><dd id="node-name"></dd><dt>主机名称</dt><dd id="hostname"></dd><dt>确认码</dt><dd id="user-code" class="confirmation-code"></dd><dt>有效期至</dt><dd id="expires-at"></dd></dl>
+      <p class="hint">机器信息由申请端提供。请只批准你本人正在终端执行的 setup，并逐字核对确认码；不要仅根据名称批准。</p>
+    </section>
+    <section class="panel" id="authorize-panel" hidden>
+      <h2>使用管理 Token 授权</h2>
+      <p>使用 manager.token 中的管理凭据；该凭据须由 Hub 管理员显式开启节点接入授权权限。</p>
+      <form id="authorize-form">
+        <label for="token">管理 Token</label>
+        <input id="token" name="mesh-authorization" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴管理 token" required minlength="32" maxlength="256">
+        <label class="check confirmation"><input id="confirm-code" type="checkbox">我已确认此页面的确认码与目标机器终端中的一致。</label>
+        <div class="row"><button id="approve" type="submit" disabled>批准接入</button><button id="deny" type="button" class="secondary">拒绝申请</button></div>
+      </form>
+      <p class="hint">管理 Token 只用于本次授权，不保存到浏览器，也不会交给接入的机器。每台机器自动使用独立节点凭据；此操作不会登记任何 Codex 会话或启动模型。</p>
+    </section>
+    <noscript><p>此授权页面需要 JavaScript。也可在终端使用预先签发的节点 Token 文件完成 setup。</p></noscript>
+  </main>
+  <footer>Codex Mesh · Native sessions. Peer collaboration.</footer>
+</body>
+</html>

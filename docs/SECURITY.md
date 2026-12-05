@@ -190,3 +190,27 @@ not a sandbox boundary or an unforgeable instruction role. Existing sandbox and
 approval settings are not modified; peer text is not permission to change them.
 Stock steering is accepted only for recipients explicitly advertising this opt-in.
 Default patched tool-output delivery continues to reject peer steer requests.
+
+## Browser node authorization
+
+A `client` Token requires explicit `can_enroll_nodes: true` to approve a machine.
+Use `credentials allow-node-enrollment --credentials PATH --name web-manager`
+on the Hub host to enable this right without rotating/creating a management Token.
+The same manager credential then authorizes dashboard access and node admission.
+An enrollment URL is not a credential: it cannot approve, cancel or claim the
+request. The separate random claim secret stays in a private local resumable file.
+
+CLI-generated Node Token plaintext never enters the enrollment request or Hub
+storage. The usual authenticated `/v1/node/check` sends it in the Authorization
+header after approval. Browser management Token is memory-only, sent in an
+Authorization header to the configured same origin, with no redirects, cookies
+or browser storage. Authorization URLs contain neither Token nor claim secret.
+Verify the confirmation code and machine information against your own terminal;
+self-reported hostnames are not machine attestation. Request IDs are random,
+short-lived requests are bounded/rate-limited, and metadata is intentionally
+limited. Do not configure access logs to capture Authorization or request bodies.
+
+This does not change sandbox/approval, enrolled native identities or Hub's role.
+Setup still does not join any Codex session. Node credentials remain independent
+per machine, and HTTP plaintext remains restricted to loopback. Global rate
+windows reset on Hub restart and are not a distributed anti-abuse service.

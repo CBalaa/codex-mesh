@@ -1,14 +1,14 @@
 # npm installation and ordinary Codex setup
 
-Source release version: **0.3.0** (npm, Rust binary and Skill metadata).
+Source release version: **0.4.0** (npm, Rust binary and Skill metadata).
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-Version 0.2.0 is published and its registry global/npx installation was verified.
-Source version 0.3.0 adds the Hub dashboard and is not yet published; use its
-matching local tarball with a 0.3.0 Hub. The unrelated unscoped `codex-mesh` package
-is not this implementation.
+Version 0.3.0 is published (registry metadata checked on 2026-12-05).
+Source 0.4.0 adds browser-authorized node onboarding and is not published in this
+change. Use its matching local tarball and upgrade the Hub deliberately first.
+The unrelated unscoped `codex-mesh` package is not this implementation.
 
 ## Supported runtime
 
@@ -20,21 +20,17 @@ libgcc); consumers need no Rust/compiler/source tree. Ordinary Codex daemon
 0.173.x/0.174.x is the checked compatibility range; 0.174.0 is the real npm
 acceptance target. The daemon must already be running and normally authenticated.
 
-Install the published 0.2.0 release only when connecting to a matching 0.2.0 Hub:
+For this 0.4.0 build, install the matching local artifact:
 
 ```sh
-npm install -g @balababa/codex-mesh@0.2.0
+npm install -g /absolute/path/balababa-codex-mesh-0.4.0.tgz
 codex-mesh setup
 codex-mesh doctor
 ```
 
-For the 0.3.0 Hub/dashboard build, use the matching local artifact:
-
-```sh
-npm install -g /absolute/path/balababa-codex-mesh-0.3.0.tgz
-codex-mesh setup
-codex-mesh doctor
-```
+After an explicitly authorized publication, the equivalent registry command is
+`npm install -g @balababa/codex-mesh@0.4.0`. This document does not assert that
+version is published.
 
 Installation itself has no lifecycle hook, never joins a session and never
 starts/restarts a daemon. The package contains the original Rust executable,
@@ -42,29 +38,44 @@ stdio launcher, setup/doctor and Skill under one version/checksum manifest.
 
 ## Hub and credential provisioning
 
-On the Hub host, install the same tarball/version. Issue an independent node
-credential and an independent management credential. Paths, never secret token
-values, are passed as arguments:
+On the Hub host, install the same tarball/version. Reuse the existing management
+Token; no second management Token is needed. Enable node-enrollment permission
+explicitly for its credential name (the existing deployment uses `web-manager`):
+
+```sh
+codex-mesh credentials allow-node-enrollment \
+  --credentials /home/chh/.local/share/codex-mesh/hub/credentials.json \
+  --name web-manager
+```
+
+This preserves the management Token and unrelated grants. Repeated execution is
+safe, and new authentication reads updates without a Hub restart. Existing
+credentials do not gain enrollment rights merely by upgrading.
+
+For a new Hub only, first issue its management credential:
 
 ```sh
 codex-mesh credentials issue --credentials /private/mesh-hub/credentials.json \
-  --token-file /private/mesh-hub/laptop.token --name laptop --role node
-codex-mesh credentials issue --credentials /private/mesh-hub/credentials.json \
-  --token-file /private/mesh-hub/manager.token --name manager --role client
+  --token-file /private/mesh-hub/manager.token --name web-manager --role client
+codex-mesh credentials allow-node-enrollment \
+  --credentials /private/mesh-hub/credentials.json --name web-manager
 codex-mesh hub --bind 127.0.0.1:9010 \
+  --public-url https://codex-mesh.wcisman.cc \
   --database /private/mesh-hub/hub.sqlite \
   --credentials /private/mesh-hub/credentials.json
 ```
 
-The issuer creates private directories/files, reports the node UUID and token
-file path without printing tokens, and preserves other grants. Transfer the node
-token file only to its node through an authenticated private channel. Transfer the
-management token only to the administrator. Hub reads atomic credential-file
-updates on new authentication; new nodes require no Hub restart. Existing
-connections retain their authenticated grant: hot revocation is not implemented.
-Reusing the same name/token file is idempotent; conflicting grants are refused.
-An interrupted issuance may leave a private token file; rerun the same command to
-complete it. Hub remains infrastructure and never schedules inference.
+`--public-url` is the trusted origin used for browser authorization links. It must
+be verified HTTPS, or loopback HTTP for local/tunnel use. Behind Caddy use the
+external HTTPS origin while Hub continues listening on loopback. No forwarded
+host header determines authorization links.
+
+For automation, the existing `credentials issue --role node` and
+`setup --node-token-file /private/node.token` remain supported. Transfer that
+file only to its intended machine through an authenticated private channel.
+Do not pass secret Token values as arguments. Hub remains infrastructure and
+never schedules inference. Existing authenticated connections retain their
+grant: immediate live revocation is not implemented.
 
 Keep Hub on loopback and provide an authenticated SSH tunnel:
 
@@ -78,11 +89,28 @@ existing secure tunnel/service to survive your desired session lifecycle.
 
 ## Node setup
 
-Interactive `codex-mesh setup` asks for Hub URL, node token **file**, node UUID
-(optional, verified from Hub admission), and allowed project directories. It uses
-the existing ordinary Codex and discovers its owning daemon. It does not start,
-replace or restart Codex. If another independently owned server is used, pass
-`--daemon-socket` explicitly; ownership/mode checks still apply.
+First-time interactive `codex-mesh setup` asks for the Hub URL, then prints a
+short-lived authorization URL and confirmation code. Open it on any device,
+verify the self-reported machine name/hostname and matching code, enter the
+existing authorized management Token, and approve. The CLI automatically saves
+its independent Node Token and resumes configuration. The management Token is
+never saved on the new machine. This works on headless servers and containers;
+a browser is only needed on the device used for approval.
+
+A request lasts 10 minutes. The CLI keeps a private pending record so rerunning
+setup can resume after interruption. Approved credentials are retained if a later
+local setup check fails. Timeout, denial or missing permission produces an error,
+not a successful installation. Doctor points to incomplete onboarding. For a hard
+process termination, follow the stale setup-lock instructions below before retry.
+
+Existing saved node credentials are reused. Explicit `--node-token-file` uses the
+file workflow. Non-interactive setup without saved/file credentials fails with
+instructions rather than waiting for browser input. A Hub without browser
+authorization support must be upgraded, or use the file workflow.
+
+Setup uses the existing ordinary Codex and discovers its owning daemon; it does
+not start, replace or restart Codex. If another independently owned server is
+used, pass `--daemon-socket` explicitly; ownership/mode checks still apply.
 
 For scripts:
 
@@ -130,7 +158,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.3.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.4.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 
@@ -169,7 +197,10 @@ Upgrade npm to the desired exact version, upgrade Hub deliberately, then rerun
 `setup` and `doctor`. No npm install hook restarts running services. If a Node has
 any enrolled sessions, a changed setup is deferred before stopping it. Ask those
 sessions to leave Mesh, then rerun. Unchanged setup is safe to repeat while joined.
-User Codex daemon is never restarted. Keep the existing secure Hub tunnel running.
+User Codex daemon is never restarted. Keep the existing verified TLS endpoint or secure Hub tunnel running.
+The current setup requires exact Hub/package release versions; it does not
+silently relax that gate for older clients. Plan the Hub and node upgrades
+together, and rerun setup to refresh stable services, MCP and Skill.
 
 Setup records `pending` before side effects and `ready` only after actual checks.
 Interrupted/pending setup is not reported healthy; fix the reported cause and
@@ -195,7 +226,7 @@ npx against the same local artifact. See the repository docs/TEST_REPORT.md for 
 
 ## Public domain and web management
 
-0.3.0 serves its read-only dashboard at the Hub root. Use a management/client
+The Hub serves its read-only dashboard at the Hub root. Use a management/client
 credential, separate from per-node setup credentials. For verified HTTPS domain
 access, Caddy reverse proxy, external checks and current privilege prerequisites,
 see [PUBLIC_HUB.md](PUBLIC_HUB.md). HTTP remains loopback-only.

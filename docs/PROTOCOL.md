@@ -351,3 +351,25 @@ The private same-user Node socket additionally accepts `{op:"health"}` and
 returns version, node ID, Hub connectivity and enrolled/active **counts**. It
 never includes native histories, tokens or private unjoined thread identities.
 This is an operator/readiness path, not an MCP model tool or enrollment bypass.
+
+## Browser node admission (release 0.4.0, protocol remains 1)
+
+The Hub enables this flow only with an explicit `--public-url` origin. All JSON
+responses use `Cache-Control: no-store`; request bodies are limited to 4 KiB.
+
+- `POST /v1/enrollment/start`: machine `node_name`, `hostname`, `token_sha256`,
+  `claim_sha256`; returns fixed `request_id`, `node_id`, `user_code`,
+  `verification_uri`, `expires_at`, `interval` (3 seconds). Same hash pair replays
+  the original request to recover a lost response.
+- `GET /v1/enrollment/{id}`: public machine metadata, code, status and expiry only.
+- `POST /v1/enrollment/{id}/decision`: management bearer with explicit
+  `can_enroll_nodes`; body `decision` (`approve`/`deny`) and matching `user_code`.
+- `POST /v1/enrollment/{id}/poll`, `/complete`, `/cancel`: independent claim bearer;
+  never return plaintext credentials. Poll returns state, fixed node ID and expiry.
+
+States: `pending`, internal `approving`, `approved`, `completed`, `denied`,
+`cancelled`, `expired`. Only pending requests expire. Approval, completion and
+same-state denial/cancellation are idempotent. Pending request lifetime is 600s;
+old terminal records may be cleaned after 24h. No session identity or model input
+is created by these interfaces. Client-generated node Token plaintext stays local;
+Hub stores its hash in the existing credential document only after approval.

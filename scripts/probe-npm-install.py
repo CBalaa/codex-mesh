@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ import tempfile
 import time
 import tomllib
 import uuid
+import hashlib
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('npm_stock_probe', ROOT/'scripts/probe-stock-mcp.py')
@@ -48,6 +50,7 @@ async def run(args):
     snapshot=runtime/'release.tgz';shutil.copyfile(args.tarball,snapshot);args.tarball=snapshot
     evidence={'runtime':str(runtime),'tarball':str(args.tarball),'tarball_sha256':hashlib.sha256(args.tarball.read_bytes()).hexdigest(),'checks':{},'passed':False,'mock_model':False,'daemon_setup':'new isolated native daemons, original managed package referenced read-only','threads':[]}
     processes=[];clients=[];nodes=[]
+    evidence['tarball_sha256']=hashlib.sha256(args.tarball.read_bytes()).hexdigest()
     codex=shutil.which('codex')
     original_home=Path.home()
     original_codex=Path(os.environ.get('CODEX_HOME',original_home/'.codex'))
@@ -56,6 +59,7 @@ async def run(args):
     providers=tomllib.loads((original_codex/'config.toml').read_text())
     prefix=runtime/'prefix'
     npm_env={**os.environ,'npm_config_cache':str(runtime/'npm-cache')}
+    version=json.loads((ROOT/'package.json').read_text())['version']
 
     def check(name,condition):
         evidence['checks'][name]=bool(condition)
@@ -104,6 +108,35 @@ async def run(args):
             return proc.wait()==0 and 'setup ready' in text
         finally:os.close(master)
 
+    def interactive_browser(cli,env,hub_url,workspace,skills,manager_token):
+        master,slave=os.openpty()
+        argv=[str(cli),'setup','--hub',hub_url,'--node-name','npm-b','--allow-dir',str(workspace),'--codex',codex,'--service','process','--skills-dir',str(skills)]
+        proc=subprocess.Popen(argv,env={**env,'DISPLAY':'','WAYLAND_DISPLAY':''},stdin=slave,stdout=slave,stderr=slave,close_fds=True)
+        os.close(slave);output='';answered=set();approved=False;end=time.monotonic()+120
+        prompts=['Hub URL [','Node UUID [','Allowed project directory [']
+        try:
+            while time.monotonic()<end:
+                ready,_,_=select.select([master],[],[],.1)
+                if ready:
+                    try:output+=os.read(master,65536).decode(errors='replace')
+                    except OSError:break
+                    for prompt in prompts:
+                        if prompt in output and prompt not in answered and ': ' in output[output.index(prompt):]:
+                            os.write(master,b'\n');answered.add(prompt)
+                    match=re.search(r'http://127\.0\.0\.1:\d+/activate/[A-Za-z0-9_-]+',output)
+                    if match and not approved:
+                        approved=True
+                        report=runtime/'browser-enrollment.json'
+                        command(['node',ROOT/'scripts/probe-browser-enrollment.mjs','--url',match.group(),'--token-file',manager_token,'--evidence',report],timeout=60)
+                        check('RealBrowserApproval',json.loads(report.read_text())['passed'])
+                if proc.poll() is not None:break
+            if proc.poll() is None:proc.terminate();proc.wait(timeout=5);raise TimeoutError('browser setup did not finish')
+            if proc.wait()!=0:raise RuntimeError('browser setup failed: '+output[-2000:])
+            return subprocess.CompletedProcess(argv,0,output,'')
+        finally:
+            if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
+            os.close(master)
+
     def service_pid(state,env):
         if state['service']=='process':return state['process']['pid']
         return int(command(['systemctl','--user','show',state['unit'],'-p','MainPID','--value'],env).stdout)
@@ -115,12 +148,16 @@ async def run(args):
             check('TarballIncludesBinaryAndSkill',any(n.endswith('linux-x64-gnu/codex-mesh') for n in names) and any(n.endswith('codex-mesh/SKILL.md') for n in names))
         command(['npm','install','--global','--prefix',prefix,args.tarball,'--no-audit','--no-fund'])
         cli=prefix/'bin/codex-mesh'
-        check('GlobalInstallVersion',command([cli,'--version']).stdout.strip()=='codex-mesh 0.2.0')
+        check('GlobalInstallVersion',command([cli,'--version']).stdout.strip()==f'codex-mesh {version}')
         npx=['npm','exec','--yes','--package='+str(args.tarball),'--','codex-mesh']
-        check('NpxLocalTarballVersion',command(npx+['--version'],timeout=90).stdout.strip()=='codex-mesh 0.2.0')
+        check('NpxLocalTarballVersion',command(npx+['--version'],timeout=90).stdout.strip()==f'codex-mesh {version}')
         hubdir=runtime/'hub';hubdir.mkdir(mode=0o700)
         issue=command([cli,'credentials','issue','--credentials',hubdir/'credentials.json','--token-file',hubdir/'admin.token','--name','accept-manager','--role','client'])
-        hub=start([cli,'hub','--bind','127.0.0.1:0','--database',hubdir/'hub.sqlite','--credentials',hubdir/'credentials.json'],npm_env,'hub')
+        command([cli,'credentials','allow-node-enrollment','--credentials',hubdir/'credentials.json','--name','accept-manager'])
+        import socket
+        with socket.socket() as reserve:
+            reserve.bind(('127.0.0.1',0)); reserved_port=reserve.getsockname()[1]
+        hub=start([cli,'hub','--bind',f'127.0.0.1:{reserved_port}','--public-url',f'http://127.0.0.1:{reserved_port}','--database',hubdir/'hub.sqlite','--credentials',hubdir/'credentials.json'],npm_env,'hub')
         async def hub_port():
             # Launcher owns a child Rust Hub; find only its direct owned child.
             childfile=Path(f'/proc/{hub.pid}/task/{hub.pid}/children')
@@ -135,6 +172,7 @@ async def run(args):
         admin=(hubdir/'admin.token').read_text().strip()
         check('NewHubInitiallyHasNoAgents',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
         hub_url=f'http://127.0.0.1:{port}'
+        check('ConfiguredBrowserAuthorizationOrigin',True)
         for name in ('a','b'):
             base=runtime/name;base.mkdir(mode=0o700)
             ch=base/'c';ch.mkdir(mode=0o700)
@@ -160,7 +198,19 @@ async def run(args):
             node.update({'env':env,'daemon_env':daemon_env})
             setup=[cli,'setup','--non-interactive','--hub',hub_url,'--token-file',hubdir/(name+'.token'),'--node-id',issue['node_id'],'--node-name','npm-'+name,'--allow-dir',workspace,'--codex',codex,'--service',service,'--skills-dir',ch/'skills']
             if name=='a':setup+=['--admin-token-file',hubdir/'admin.token']
-            result=command(setup,env,timeout=90)
+            if name=='b' and args.browser_enrollment:
+                result=await asyncio.to_thread(interactive_browser,cli,env,hub_url,workspace,ch/'skills',hubdir/'admin.token')
+                installed_token=mesh/'node.token'
+                (hubdir/'b.token').write_text(installed_token.read_text());(hubdir/'b.token').chmod(0o600)
+                node['id']=json.loads((mesh/'installation.json').read_text())['nodeId']
+                setup=[cli,'setup','--non-interactive','--hub',hub_url,'--node-name','npm-'+name,'--allow-dir',workspace,'--codex',codex,'--service',service,'--skills-dir',ch/'skills']
+                check('BrowserApprovedOwnNodeCredential',node['id']!=issue['node_id'])
+                raw=b'\n'.join(q.read_bytes() for q in [mesh/'node.token',mesh/'enrollment.json'] if q.exists())
+                manager_bytes=(hubdir/'admin.token').read_bytes().strip()
+                check('ManagerTokenAbsentFromNewMachine',manager_bytes not in raw and (mesh/'node.json').exists())
+                check('EnrollmentResumeRecordCleared',(not (mesh/'enrollment.json').exists()))
+            else:
+                result=command(setup,env,timeout=90)
             check(name+'SetupReady','setup ready' in result.stdout)
             installed=json.loads((mesh/'installation.json').read_text())
             node.update({'setup':setup,'daemon':daemon,'installed':installed})
@@ -194,7 +244,7 @@ async def run(args):
         for n in nodes:
             token=(hubdir/(n['name']+'.token')).read_text().strip()
             check(n['name']+'TokenNotInLogsOrPackage',token.encode() not in args.tarball.read_bytes() and token not in (n['root']/'node.log').read_text())
-        requests=[{'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2024-11-05','capabilities':{},'clientInfo':{'name':'npm-accept','version':'0.2.0'}}},{'jsonrpc':'2.0','id':2,'method':'tools/list','params':{}}]
+        requests=[{'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2024-11-05','capabilities':{},'clientInfo':{'name':'npm-accept','version':version}}},{'jsonrpc':'2.0','id':2,'method':'tools/list','params':{}}]
         reply=command(npx+['mcp','--socket',a['installed']['socket']],a['env'],input=''.join(json.dumps(r)+'\n' for r in requests),timeout=90)
         check('NpxMcpInitializeAndEightTools',len(json.loads(reply.stdout.splitlines()[1])['result']['tools'])==8)
         bc=b['client'];ac=a['client']
@@ -281,6 +331,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tarball',type=Path,required=True)
     parser.add_argument('--evidence',type=Path,required=True)
+    parser.add_argument('--browser-enrollment',action='store_true',help='Approve node B first setup in real Chromium using the existing manager token')
     parser.add_argument('--systemd',action='store_true',help='Exercise default managed systemd on node A; only its unique owned unit is touched')
     parser.add_argument('--model',default='gpt-6.1-sol')
     parser.add_argument('--timeout',type=int,default=240)

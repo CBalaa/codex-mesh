@@ -50,6 +50,7 @@ The effective Hub command remains:
 
 ```sh
 /path/to/stable/codex-mesh hub --bind 127.0.0.1:9010 \
+  --public-url https://mesh.example.com \
   --database /private/mesh-hub/hub.sqlite \
   --credentials /private/mesh-hub/credentials.json
 ```
@@ -160,3 +161,22 @@ Mesh Hub service from its saved configuration as needed. Do not expose plaintext
   https://caddyserver.com/docs/automatic-https
 - Caddy configuration validation:
   https://caddyserver.com/docs/command-line#caddy-validate
+
+## Browser node authorization (0.4.0)
+
+Reuse the existing management Token and explicitly enable its enrollment right:
+
+```sh
+codex-mesh credentials allow-node-enrollment \
+  --credentials /private/mesh-hub/credentials.json --name web-manager
+```
+
+Set `--public-url https://mesh.example.com` in the Hub service command, keeping
+the loopback bind. New clients run interactive `codex-mesh setup`, open the
+printed `/activate/<request-id>` link, compare the code and machine information,
+and enter this same management Token to approve. The machine receives its own
+independent node credential; the management Token stays in the browser.
+The existing reverse proxy must preserve `/activate/*` and `/v1/enrollment/*`;
+the catch-all Caddy reverse_proxy already does. Keep request bodies and
+Authorization headers out of logs. File-based node provisioning remains
+available for scripts. This change does not deploy or upgrade the public Hub.

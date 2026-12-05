@@ -1,4 +1,4 @@
-//! Same-origin, read-only operator dashboard. Assets contain no cluster data or credentials.
+//! Same-origin operator dashboard and node authorization assets. No embedded credentials.
 use axum::{
     Router,
     http::{HeaderValue, header},
@@ -35,6 +35,33 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(|| async { asset("text/html; charset=utf-8", include_str!("web/index.html")) }),
         )
         .route(
+            "/activate/{request_id}",
+            get(|| async {
+                asset(
+                    "text/html; charset=utf-8",
+                    include_str!("web/enrollment.html"),
+                )
+            }),
+        )
+        .route(
+            "/enrollment.css",
+            get(|| async {
+                asset(
+                    "text/css; charset=utf-8",
+                    include_str!("web/enrollment.css"),
+                )
+            }),
+        )
+        .route(
+            "/enrollment.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("web/enrollment.js"),
+                )
+            }),
+        )
+        .route(
             "/dashboard.css",
             get(|| async { asset("text/css; charset=utf-8", include_str!("web/dashboard.css")) }),
         )
@@ -65,6 +92,9 @@ mod tests {
             ("/", "text/html"),
             ("/dashboard.css", "text/css"),
             ("/dashboard.js", "text/javascript"),
+            ("/activate/example-request", "text/html"),
+            ("/enrollment.css", "text/css"),
+            ("/enrollment.js", "text/javascript"),
         ] {
             let response = client
                 .get(format!("http://{address}{path}"))

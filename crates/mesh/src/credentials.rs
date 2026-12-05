@@ -25,6 +25,13 @@ pub enum Command {
         #[arg(long)]
         node_id: Option<String>,
     },
+    /// Allow an existing management credential to approve browser node enrollment.
+    AllowNodeEnrollment {
+        #[arg(long)]
+        credentials: PathBuf,
+        #[arg(long)]
+        name: String,
+    },
 }
 
 fn private_parent(path: &Path) -> Result<()> {
@@ -73,33 +80,9 @@ pub fn run(command: Command) -> Result<()> {
                 credentials != token_file,
                 "credentials and token file must differ"
             );
-            private_parent(&credentials)?;
             private_parent(&token_file)?;
-            let lock_path = credentials.with_extension("lock");
-            ensure!(
-                !lock_path.is_symlink(),
-                "credential lock cannot be a symlink"
-            );
-            let mut options = OpenOptions::new();
-            options.create(true).read(true).write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let lock = options.open(lock_path)?;
-            lock.try_lock()
-                .context("credential provisioning already running")?;
-            let mut data: Value = if credentials.exists() {
-                ensure!(
-                    !credentials.is_symlink(),
-                    "credential file cannot be a symlink"
-                );
-                crate::node::validate_private_file(&credentials)?;
-                serde_json::from_slice(&std::fs::read(&credentials)?)?
-            } else {
-                json!({"credentials":[]})
-            };
+            let _lock = credential_lock(&credentials)?;
+            let mut data = read_document(&credentials)?;
             let entries = data["credentials"]
                 .as_array_mut()
                 .context("invalid credentials document")?;
@@ -143,7 +126,13 @@ pub fn run(command: Command) -> Result<()> {
                 file.sync_all()?;
                 token
             };
-            let grant = json!({"name":name,"role":role,"node_id":id,"token_sha256":format!("{:x}",Sha256::digest(token.as_bytes()))});
+            let mut grant = json!({"name":name,"role":role,"node_id":id,"token_sha256":format!("{:x}",Sha256::digest(token.as_bytes()))});
+            if let Some(value) = existing
+                .as_ref()
+                .and_then(|entry| entry.get("can_enroll_nodes"))
+            {
+                grant["can_enroll_nodes"] = value.clone();
+            }
             if let Some(existing) = existing {
                 ensure!(
                     existing == grant,
@@ -157,18 +146,7 @@ pub fn run(command: Command) -> Result<()> {
                     bail!("token already belongs to another credential");
                 }
                 entries.push(grant);
-                let temp = credentials.with_extension(format!("new-{}", Uuid::new_v4()));
-                let mut options = OpenOptions::new();
-                options.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.mode(0o600);
-                }
-                let mut file = options.open(&temp)?;
-                file.write_all(&serde_json::to_vec_pretty(&data)?)?;
-                file.sync_all()?;
-                std::fs::rename(temp, &credentials)?;
+                write_document(&credentials, &data)?;
             }
             println!(
                 "{}",
@@ -176,7 +154,121 @@ pub fn run(command: Command) -> Result<()> {
             );
             Ok(())
         }
+        Command::AllowNodeEnrollment { credentials, name } => {
+            let credentials = std::path::absolute(credentials)?;
+            let _lock = credential_lock(&credentials)?;
+            let mut data = read_document(&credentials)?;
+            let entry = data["credentials"]
+                .as_array_mut()
+                .context("invalid credentials document")?
+                .iter_mut()
+                .find(|entry| entry["name"] == name)
+                .context("credential name not found")?;
+            ensure!(
+                entry["role"] == "client",
+                "only management client credentials may approve nodes"
+            );
+            entry["can_enroll_nodes"] = json!(true);
+            write_document(&credentials, &data)?;
+            println!(
+                "{}",
+                json!({"name":name,"can_enroll_nodes":true,"hub_restart_required":false})
+            );
+            Ok(())
+        }
     }
+}
+
+fn credential_lock(credentials: &Path) -> Result<std::fs::File> {
+    private_parent(credentials)?;
+    let lock_path = credentials.with_extension("lock");
+    ensure!(
+        !lock_path.is_symlink(),
+        "credential lock cannot be a symlink"
+    );
+    let mut options = OpenOptions::new();
+    options.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options.open(lock_path)?;
+    crate::node::validate_private_file(&credentials.with_extension("lock"))?;
+    lock.try_lock()
+        .context("credential provisioning already running; retry")?;
+    Ok(lock)
+}
+
+fn read_document(credentials: &Path) -> Result<Value> {
+    if credentials.exists() {
+        ensure!(
+            !credentials.is_symlink(),
+            "credential file cannot be a symlink"
+        );
+        crate::node::validate_private_file(credentials)?;
+        Ok(serde_json::from_slice(&std::fs::read(credentials)?)?)
+    } else {
+        Ok(json!({"credentials":[]}))
+    }
+}
+
+fn write_document(credentials: &Path, data: &Value) -> Result<()> {
+    ensure!(
+        data["credentials"]
+            .as_array()
+            .context("invalid credentials document")?
+            .len()
+            <= 256,
+        "credential capacity reached (256); remove unused grants before enrollment"
+    );
+    let temp = credentials.with_extension(format!("new-{}", Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp)?;
+        file.write_all(&serde_json::to_vec_pretty(data)?)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, credentials)?;
+        if let Some(parent) = credentials.parent() {
+            std::fs::File::open(parent)?.sync_all()?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
+}
+
+pub(crate) fn provision_node_hash(
+    credentials: &Path,
+    name: &str,
+    node_id: &str,
+    digest: &str,
+) -> Result<()> {
+    let _lock = credential_lock(credentials)?;
+    let mut data = read_document(credentials)?;
+    let entries = data["credentials"]
+        .as_array_mut()
+        .context("invalid credentials document")?;
+    let grant = json!({"name":name,"role":"node","node_id":node_id,"token_sha256":digest});
+    if let Some(existing) = entries.iter().find(|entry| {
+        entry["name"] == name || entry["token_sha256"] == digest || entry["node_id"] == node_id
+    }) {
+        ensure!(
+            existing == &grant,
+            "credential identity already exists with different grants"
+        );
+        return Ok(());
+    }
+    entries.push(grant);
+    write_document(credentials, &data)
 }
 
 #[cfg(test)]
@@ -214,6 +306,28 @@ mod tests {
             .is_err()
         );
         assert_eq!(before, std::fs::read(&file).unwrap());
+        assert!(
+            run(Command::AllowNodeEnrollment {
+                credentials: file.clone(),
+                name: "node-one".into()
+            })
+            .is_err()
+        );
+        assert_eq!(before, std::fs::read(&file).unwrap());
+        // An in-progress issuer and a browser approval share the same file lock.
+        let lock = credential_lock(&file).unwrap();
+        assert!(
+            provision_node_hash(
+                &file,
+                "new-node",
+                &Uuid::new_v4().to_string(),
+                &"b".repeat(64)
+            )
+            .is_err()
+        );
+        drop(lock);
+        provision_node_hash(&file, "new-node", &Uuid::nil().to_string(), &"b".repeat(64)).unwrap();
+        provision_node_hash(&file, "new-node", &Uuid::nil().to_string(), &"b".repeat(64)).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 }

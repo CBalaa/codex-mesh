@@ -31,36 +31,39 @@ see [artifact exports](docs/ARTIFACTS.md).
 
 ## npm 安装与普通用户接入
 
-当前源码版本为 **0.3.0**，新增 Hub 网页管理界面。Rust Hub/Node/MCP/管理命令、
+当前源码版本为 **0.4.0**，新增浏览器授权机器接入。Rust Hub/Node/MCP/管理命令、
 启动器和 Skill 使用同一版本。普通用户不需要 Rust、源码仓库或本地编译。
 支持 Linux x86_64、glibc >=2.35，Node.js >=24.19.0。
 
-包名为 **`@balababa/codex-mesh`**。npm 已发布版本为 **0.2.0**；当前 0.3.0
-尚未发布。连接 0.3.0 Hub 时需使用匹配的 0.3.0 本地产物：
+包名为 **`@balababa/codex-mesh`**。npm 已发布版本为 **0.3.0**；0.4.0 本轮
+不发布，请使用匹配的本地产物，并先升级 Hub：
 
 ```sh
-npm install -g /absolute/path/balababa-codex-mesh-0.3.0.tgz
+npm install -g /absolute/path/balababa-codex-mesh-0.4.0.tgz
 codex-mesh setup
 codex-mesh doctor
 codex
 ```
 
-在新的普通 Codex 会话中输入 `$codex-mesh 加入 Mesh`。
-`setup` 交互式收集 Hub、节点凭据文件和目录白名单，也提供
-`--non-interactive` 模式。它配置稳定路径下的后台 Node、MCP 和 Skill；
-安装/检查不登记会话。服务端用同包的 `credentials issue` 签发独立节点和管理
-凭据。管理端保存配置后，直接 `codex-mesh agents`。
+首次 setup 填写 Hub 地址后显示授权链接和确认码。在浏览器打开链接，核对机器信息，
+输入现有管理 Token 并批准，终端自动保存本机独立节点凭据、继续安装 Node、MCP 和 Skill。
+管理 Token 不会交给接入机器。Hub 管理员须先显式给管理凭据开启节点接入授权权限；
+已有节点凭据直接复用，脚本仍可使用 `--node-token-file`。
+
+在新的普通 Codex 会话中输入 `$codex-mesh 加入 Mesh`。安装、网页授权和 doctor
+不登记任何 Codex 会话。管理端保存配置后，直接 `codex-mesh agents`。
 
 同一个本地 tarball 可用于 npx 按需启动 MCP：
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.3.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.4.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh/mcp.sock
 ```
 
-完整安装、签发、SSH 接入、非交互配置、管理配置、doctor 与升级说明见
-[INSTALL.md](docs/INSTALL.md)。默认使用 systemd user 服务；升级 npm 本身不会
-重启 Node 或用户 daemon，改变配置/版本时需要在会话退出 Mesh 后重新 setup。
+完整安装、管理授权开关、非交互配置、doctor 与升级说明见
+[INSTALL.md](docs/INSTALL.md)。默认使用 systemd user 服务；容器可显式使用
+`--service process`。升级 npm 本身不会重启 Node 或用户 daemon，改变配置/版本时
+需要在会话退出 Mesh 后重新 setup。
 
 ## Build
 
