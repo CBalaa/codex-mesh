@@ -67,3 +67,24 @@ The per-host Node is client infrastructure joining the owning native daemon to
 the Hub; it is not a separate Agent identity or scheduler. Overview needs only a
 client credential, follows list pagination, and does not launch Codex or inspect
 private histories. See PRODUCTS.md for provisioning and daily commands.
+
+## npm 0.2.0 packaging and admission
+
+One npm package bundles the existing Rust binary and Skill, with a version and
+SHA-256 platform manifest. JavaScript only launches that binary or performs local
+setup/doctor; it does not implement a second Mesh protocol/transport. The release
+currently contains Linux x64 GNU only. Setup installs a private immutable binary
+copy and a uniquely managed systemd user Node service (explicit detached process
+backend for non-systemd/test use). MCP remains on-demand stdio; Node persists to
+receive/wake. Setup never enrolls; doctor uses authenticated admission plus local
+health counts and MCP discovery, never native session enumeration or inference.
+
+The Hub-host local credentials issuer atomically adds per-node/client grants. New
+HTTP/WS authentication rereads the private grant file; existing connections retain
+their grant, so this is hot admission, not immediate connection revocation.
+`GET /v1/node/check` verifies node credential/identity/version without joining a
+Mesh Agent; local private Node health exposes only counts/connectivity/version.
+Setup validates the selected Node credential before service changes. Management
+credentials live in a separate saved configuration, used only by operator tools.
+Changed setup stops a managed Node only when its enrolled/active counts are zero;
+unchanged setup retains the process. No npm install hook restarts anything.

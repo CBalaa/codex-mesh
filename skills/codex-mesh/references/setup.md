@@ -1,24 +1,36 @@
-# Host setup
+# Host setup for packaged Mesh 0.2.0
 
-A skill supplies instructions; it does not start a Node or configure credentials.
-A host needs a Mesh Node attached to its owning ordinary Codex daemon, a private
-local MCP socket, and registration of the stdio adapter:
+The Skill supplies instructions; MCP performs actions; a persistent local Node
+receives messages and wakes explicitly enrolled native sessions. Installing or
+loading this Skill does not enroll anything.
 
-```sh
-codex mcp add mesh -- /absolute/path/codex-mesh mcp --socket /absolute/private/node.sock
-codex mcp list
-```
-
-Use the repository's `docs/STOCK_CODEX.md` for operator provisioning. Do not
-register a nonexistent endpoint or restart the user's daemon. A newly opened
-Codex session can discover the installed Skill and MCP registration; already
-loaded clients may need their supported MCP reload or a new session.
-
-Install the Skill and register an already-running local Node together with:
+A host operator installs the authorized npm package (or its local release tarball),
+then runs `codex-mesh setup` and `codex-mesh doctor`. Setup needs a running owning
+ordinary Codex daemon, a reachable authenticated Hub, a per-node token **file**
+issued by the Hub operator, and explicit allowed project directories.
 
 ```sh
-python3 scripts/install-stock-skill.py --binary /absolute/path/codex-mesh --socket /absolute/private/node.sock
+codex-mesh setup --non-interactive --hub http://127.0.0.1:19010 \
+  --node-token-file /private/node.token --allow-dir /absolute/project
+codex-mesh doctor
 ```
 
-The installer validates MCP initialization/tools and the private socket before
-registering. It does not enroll sessions, create credentials, or start services.
+Use `codex-mesh setup --help` for interactive, managed service and isolation
+options. Default setup uses a systemd user service and installs a stable binary;
+no daemon restart or replacement is needed. Never pass token values as arguments.
+Hub access uses authenticated SSH loopback forwarding until verified TLS exists.
+
+MCP registration and Skill installation are per host/client. A newly opened
+ordinary Codex session can discover them; an already loaded client may need its
+supported reload or a new session. Do not call mesh_join merely to diagnose an
+installation. Doctor checks readiness without inference or enrollment.
+
+For an npm/npx MCP entry, first complete host setup, then use the exact authorized
+package version with `npx --yes --package=<package>@0.2.0 codex-mesh mcp --socket
+/private/mesh/mcp.sock`. The Node remains in stable managed storage. The local
+packaging name `@codex-mesh-local/cli` is an unpublished placeholder, not a claim
+of npm scope ownership. Do not install the unrelated unscoped `codex-mesh` package.
+
+An existing unmanaged Mesh Skill/MCP registration must be migrated explicitly;
+setup refuses to overwrite it. A changed setup is deferred while sessions are
+enrolled; ask them to leave before upgrading. Preserve local approvals/sandbox.

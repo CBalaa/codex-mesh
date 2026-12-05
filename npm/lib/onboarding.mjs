@@ -1,0 +1,273 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import net from 'node:net';
+import http from 'node:http';
+import https from 'node:https';
+import crypto from 'node:crypto';
+import {spawn, spawnSync, execFileSync} from 'node:child_process';
+import {createInterface} from 'node:readline/promises';
+
+const marker='Managed by codex-mesh npm setup';
+const home=()=>path.resolve(process.env.CODEX_MESH_HOME || path.join(os.homedir(),'.local/share/codex-mesh/npm'));
+const json=p=>JSON.parse(fs.readFileSync(p,'utf8'));
+const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+function privateDir(p) {
+  if(/[\r\n\0]/.test(p))throw new Error('Control characters are not allowed in managed paths');
+  fs.mkdirSync(p,{recursive:true,mode:0o700});
+  const s=fs.lstatSync(p);
+  if(!s.isDirectory() || s.isSymbolicLink() || s.uid!==process.getuid() || (s.mode&0o077)) throw new Error(`Private owned directory required (chmod 700): ${p}`);
+}
+function privateFile(p) {
+  const s=fs.lstatSync(p);
+  if(!s.isFile() || s.isSymbolicLink() || s.uid!==process.getuid() || (s.mode&0o077)) throw new Error(`Private owned regular file required (chmod 600): ${p}`);
+}
+function write(p,value) {
+  if(fs.existsSync(p) && fs.lstatSync(p).isSymbolicLink()) throw new Error(`Refusing symlink: ${p}`);
+  const tmp=p+'.new-'+crypto.randomUUID();
+  fs.writeFileSync(tmp,typeof value==='string'?value:JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});fs.renameSync(tmp,p);
+}
+function readToken(p) {
+  privateFile(p);const t=fs.readFileSync(p,'utf8').trim();
+  if(t.length<32 || t.length>256 || /[\r\n]/.test(t)) throw new Error(`Invalid credential file: ${p}`);
+  return t;
+}
+function hubUrl(value) {
+  const u=new URL(value);
+  if(u.username || u.password || u.search || u.hash || (u.pathname!=='/' && u.pathname!=='')) throw new Error('Hub URL must be an origin without credentials/query/path');
+  if(!['https:','wss:'].includes(u.protocol) && !(['http:','ws:'].includes(u.protocol) && ['localhost','127.0.0.1','[::1]'].includes(u.hostname))) throw new Error('Use verified HTTPS/WSS or loopback HTTP/WS through an authenticated SSH tunnel');
+  return u.origin;
+}
+function httpHub(hub) {return hub.replace(/^ws:/,'http:').replace(/^wss:/,'https:');}
+async function request(hub,endpoint,token,body) {
+  // Direct core HTTP(S) sockets never send credentials to ambient proxy variables.
+  const url=new URL(httpHub(hub)+endpoint);
+  const response=await new Promise((resolve,reject)=>{
+    const transport=url.protocol==='https:'?https:http;
+    const directAgent=new transport.Agent({keepAlive:false,proxyEnv:{}});
+    const req=transport.request(url,{agent:directAgent,method:body?'POST':'GET',headers:{authorization:'Bearer '+token,...(body?{'content-type':'application/json'}:{})}},res=>{
+      let bytes=0,text='';res.setEncoding('utf8');res.on('data',chunk=>{bytes+=Buffer.byteLength(chunk);if(bytes>1024*1024){req.destroy(new Error('Hub response exceeds limit'));return;}text+=chunk;});res.on('end',()=>resolve({status:res.statusCode,text}));res.on('error',reject);
+    });
+    req.setTimeout(10000,()=>req.destroy(new Error('Hub request timed out')));req.on('error',()=>reject(new Error('Hub connection failed; check URL, tunnel and certificate')));
+    req.end(body?JSON.stringify(body):undefined);
+  });
+  if(response.status<200||response.status>=300) throw new Error(`Hub authentication/connectivity failed (HTTP ${response.status}); check tunnel, Hub and credential role`);
+  const result=JSON.parse(response.text);if(result.error) throw new Error('Hub rejected operation; check credential role/grants');return result;
+}
+function command(program,args,options={}) {
+  const r=spawnSync(program,args,{encoding:'utf8',timeout:15000,...options});
+  if(r.error || r.status!==0) throw new Error(`Command failed: ${path.basename(program)} ${args.slice(0,2).join(' ')}; check program/service configuration`);
+  return r.stdout.trim();
+}
+function absoluteProgram(program) {
+  if(program.includes('/')) return fs.realpathSync(program);
+  for(const dir of (process.env.PATH||'').split(path.delimiter)) {
+    const p=path.join(dir,program);try{fs.accessSync(p,fs.constants.X_OK);return fs.realpathSync(p);}catch{}
+  }throw new Error(`Cannot find ${program}; install ordinary Codex and place it on PATH`);
+}
+function daemon(codex,socketOverride) {
+  const d=JSON.parse(command(codex,['app-server','daemon','version']));
+  if(!socketOverride && (d.status!=='running' || !d.socketPath)) throw new Error('Codex owning daemon is not running; start it with your normal Codex workflow, then rerun setup');
+  const socket=path.resolve(socketOverride||d.socketPath);
+  const advertised=fs.lstatSync(socket),resolved=fs.realpathSync(socket),s=fs.statSync(resolved);
+  const parents=[path.dirname(socket),path.dirname(resolved)].map(p=>fs.statSync(p));
+  if(advertised.uid!==process.getuid() || !s.isSocket() || s.uid!==process.getuid() || (s.mode&0o077) || parents.some(p=>!p.isDirectory()||p.uid!==process.getuid()||(p.mode&0o077))) throw new Error('Owning daemon socket/rendezvous directories must be private and owned by this user');
+  // Stock compatibility was measured on 0.173/0.174; reject older/mismatched APIs
+  // rather than pretending any app-server supports the required native queue.
+  const v=d.appServerVersion||d.managedCodexVersion||'';
+  if(!/^0\.(173|174)\./.test(v)) throw new Error(`Unverified Codex daemon ${v}; supported daemon versions are 0.173.x/0.174.x`);
+  return {socket,version:v,cli:command(codex,['--version'])};
+}
+export function localHealth(socket) {
+  return new Promise((resolve,reject)=>{
+    const c=net.createConnection(socket);let text='';
+    c.setTimeout(3000);c.on('connect',()=>c.write(JSON.stringify({op:'health'})+'\n'));
+    c.on('data',b=>{text+=b;if(text.length>65536){c.destroy();reject(new Error('Invalid Node health response'));}else if(text.includes('\n')){c.end();try{const r=JSON.parse(text.split('\n')[0]);if(r.error)throw new Error('Node health rejected');resolve(r.result);}catch(e){reject(e);}}});
+    c.on('timeout',()=>{c.destroy();reject(new Error('Node health timeout'));});c.on('error',reject);c.on('end',()=>{if(!text)reject(new Error('Node health response missing'));});
+  });
+}
+function procInfo(pid) {
+  try {
+    const stat=fs.readFileSync(`/proc/${pid}/stat`,'utf8');
+    return {exe:fs.readlinkSync(`/proc/${pid}/exe`),start:stat.slice(stat.lastIndexOf(')')+2).split(' ')[19],cmd:fs.readFileSync(`/proc/${pid}/cmdline`,'utf8').split('\0')};
+  } catch {return null;}
+}
+function ownedProcess(saved) {
+  if(!saved?.pid)return false;const current=procInfo(saved.pid);
+  return current && current.exe===saved.binary && current.start===saved.start && current.cmd.includes(saved.configPath);
+}
+function managedUnitPath(state) {return path.join(os.homedir(),'.config/systemd/user',state.unit);}
+function serviceAlive(state) {
+  if(state.service==='process')return !!ownedProcess(state.process);
+  return spawnSync('systemctl',['--user','is-active','--quiet',state.unit],{timeout:5000}).status===0;
+}
+async function stopService(state) {
+  if(state.service==='systemd') {
+    const unit=managedUnitPath(state);
+    if(!fs.readFileSync(unit,'utf8').startsWith('# '+marker))throw new Error('Refusing to stop an unmanaged service');
+    command('systemctl',['--user','stop',state.unit]);
+  } else if(ownedProcess(state.process)) {
+    process.kill(state.process.pid,'SIGTERM');
+    for(let i=0;i<30&&ownedProcess(state.process);i++)await pause(100);
+    if(ownedProcess(state.process))throw new Error('Managed Node did not stop; no force kill attempted');
+  }
+}
+async function startService(state) {
+  if(state.service==='systemd') {
+    const unitPath=managedUnitPath(state);fs.mkdirSync(path.dirname(unitPath),{recursive:true});
+    if(fs.existsSync(unitPath)&&!fs.readFileSync(unitPath,'utf8').startsWith('# '+marker))throw new Error('Refusing unmanaged service unit');
+    const q=s=>'"'+s.replace(/%/g,'%%').replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"';
+    write(unitPath,`# ${marker}\n[Unit]\nDescription=Codex Mesh ordinary daemon bridge\n[Service]\nType=simple\nUMask=0077\nEnvironment=${q('PATH='+process.env.PATH)}\nExecStart=${q(state.binary)} node --config ${q(state.nodeConfig)}\nRestart=on-failure\nRestartSec=3\nStandardOutput=append:${state.root}/node.log\nStandardError=append:${state.root}/node.log\n[Install]\nWantedBy=default.target\n`);
+    command('systemctl',['--user','daemon-reload']);command('systemctl',['--user','enable','--now',state.unit]);
+  } else {
+    const log=fs.openSync(path.join(state.root,'node.log'),'a',0o600);
+    const child=spawn(state.binary,['node','--config',state.nodeConfig],{detached:true,stdio:['ignore',log,log]});
+    await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();fs.closeSync(log);
+    let info;for(let i=0;i<20;i++){info=procInfo(child.pid);if(info?.exe===state.binary)break;await pause(50);}
+    if(info?.exe!==state.binary)throw new Error('Managed Node failed to launch; inspect private node.log');
+    state.process={pid:child.pid,binary:state.binary,start:info.start,configPath:state.nodeConfig};
+    write(path.join(state.root,'installation.json'),state);
+  }
+  for(let i=0;i<100;i++) {
+    try{const h=await localHealth(state.socket);if(h.node_id===state.nodeId&&h.hub_connected&&h.version===state.version)return;}catch{}
+    if(!serviceAlive(state))throw new Error('Managed Node exited; inspect private node.log, fix configuration and rerun setup');
+    await pause(200);
+  }throw new Error('Node not connected after startup; inspect private node.log and rerun setup');
+}
+function options(args) {
+  const o={allowDirs:[]};
+  const names={'--hub':'hub','--token-file':'tokenFile','--node-token-file':'tokenFile','--admin-token-file':'adminTokenFile','--node-id':'nodeId','--node-name':'nodeName','--allow-dir':'allowDirs','--codex':'codex','--daemon-socket':'daemonSocket','--service':'service','--skills-dir':'skillsDir'};
+  for(let i=0;i<args.length;i++){
+    const a=args[i];if(['--non-interactive','--manager','--help','--json'].includes(a)){o[a.slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=true;continue;}
+    if(!names[a]||!args[i+1]||args[i+1].startsWith('--'))throw new Error(`Unknown or missing option ${a}; see codex-mesh setup --help`);
+    const v=args[++i];if(names[a]==='allowDirs')o.allowDirs.push(v);else o[names[a]]=v;
+  }return o;
+}
+function safeManagedSkill(state,source) {
+  const target=path.join(state.skillsDir,'codex-mesh');
+  if(fs.existsSync(target) && (fs.lstatSync(target).isSymbolicLink() || !fs.existsSync(path.join(target,'.codex-mesh-npm'))))throw new Error(`Refusing to replace an unmanaged Skill: ${target}; move it aside explicitly then rerun setup`);
+  fs.mkdirSync(state.skillsDir,{recursive:true});fs.mkdirSync(target,{recursive:true});
+  fs.cpSync(source,target,{recursive:true});write(path.join(target,'.codex-mesh-npm'),marker+'\n');
+}
+function mcp(codex) {
+  const r=spawnSync(codex,['mcp','get','mesh','--json'],{encoding:'utf8',timeout:10000});
+  if(r.status!==0)return null;try{return JSON.parse(r.stdout);}catch{throw new Error('Cannot parse existing Mesh MCP registration');}
+}
+function matchesMcp(m,state) {return m?.enabled!==false&&m?.transport?.type==='stdio'&&m.transport.command===state.binary&&JSON.stringify(m.transport.args)===JSON.stringify(['mcp','--socket',state.socket]);}
+async function setup(o,context) {
+  const root=home();privateDir(root);
+  const lock=path.join(root,'setup.lock');let fd;
+  try{fd=fs.openSync(lock,'wx',0o600);fs.writeFileSync(fd,JSON.stringify({pid:process.pid,start:procInfo(process.pid)?.start}));}
+  catch{
+    let prior;try{prior=json(lock);}catch{}
+    if(prior?.pid&&procInfo(prior.pid)?.start===prior.start)throw new Error('Another setup is running');
+    throw new Error(`Interrupted setup lock; verify no setup is running, remove ${lock}, and rerun (pending state is repairable)`);
+  }
+  try {
+    const file=path.join(root,'installation.json');const old=fs.existsSync(file)?json(file):null;
+    const managerFile=path.join(root,'management.json');const managerSaved=fs.existsSync(managerFile)?json(managerFile):null;
+    if(!o.nonInteractive && !process.stdin.isTTY)throw new Error('No interactive terminal; use setup --non-interactive with explicit options');
+    if(!o.nonInteractive) {
+      const rl=createInterface({input:process.stdin,output:process.stdout});
+      try{
+        o.hub=o.hub||await rl.question(`Hub URL [${old?.hub||'http://127.0.0.1:19010'}]: `)||old?.hub||'http://127.0.0.1:19010';
+        if(o.manager)o.adminTokenFile=o.adminTokenFile||await rl.question('Management token FILE path (not the token): ');
+        else {
+          o.tokenFile=o.tokenFile||await rl.question('Node token FILE path (leave empty to reuse saved credential): ')||undefined;
+          o.nodeId=o.nodeId||await rl.question(`Node UUID [${old?.nodeId||'from Hub credential'}]: `)||old?.nodeId;
+          const dir=await rl.question(`Allowed project directory [${old?.allowed?.join(', ')||process.cwd()}]: `);
+          if(!o.allowDirs.length)o.allowDirs=dir?[dir]:(old?.allowed||[process.cwd()]);
+        }
+      }finally{rl.close();}
+    }
+    const hub=hubUrl(o.hub||old?.hub||managerSaved?.hub||'');
+    if(o.manager) {
+      if(!o.adminTokenFile && !managerSaved?.tokenFile)throw new Error('Manager setup requires --admin-token-file');
+      const token=readToken(path.resolve(o.adminTokenFile||managerSaved.tokenFile));
+      await request(hub,'/v1/rpc',token,{id:'setup-manager',method:'mesh.list_agents',params:{limit:1}});
+      write(path.join(root,'admin.token'),token+'\n');write(path.join(root,'management.json'),{version:context.version,hub,tokenFile:path.join(root,'admin.token')});
+      console.log('Management configuration saved. Run codex-mesh agents. No session enrolled.');return;
+    }
+    const token=readToken(path.resolve(o.tokenFile||path.join(root,'node.token')));
+    const grant=await request(hub,'/v1/node/check',token);
+    if(grant.protocol_version!==1 || grant.version!==context.version)throw new Error(`Hub ${grant.version} is not compatible with package ${context.version}; upgrade the Hub deliberately first`);
+    const nodeId=o.nodeId||old?.nodeId||grant.node_id;
+    if(nodeId!==grant.node_id)throw new Error('Node UUID does not match this node credential (management tokens cannot join)');
+    const codex=absoluteProgram(o.codex||old?.codex||'codex');
+    const d=daemon(codex,o.daemonSocket);
+    const allowed=(o.allowDirs.length?o.allowDirs:old?.allowed||[]).map(p=>fs.realpathSync(path.resolve(p)));
+    if(!allowed.length || allowed.some(p=>!fs.statSync(p).isDirectory()))throw new Error('At least one --allow-dir DIRECTORY is required');
+    const service=o.service||old?.service||'systemd';if(!['systemd','process'].includes(service))throw new Error('--service must be systemd or process');
+    if(service==='systemd')command('systemctl',['--user','show-environment']);
+    const release=path.join(root,'releases',context.version+'-'+hash(context.binary).slice(0,16));privateDir(release);
+    const binary=path.join(release,'codex-mesh');
+    if(!fs.existsSync(binary)){fs.copyFileSync(context.binary,binary,fs.constants.COPYFILE_EXCL);fs.chmodSync(binary,0o700);}
+    if(hash(binary)!==hash(context.binary))throw new Error('Stable binary checksum mismatch');
+    const skillsDir=path.resolve(o.skillsDir||old?.skillsDir||process.env.CODEX_MESH_SKILLS_DIR||path.join(os.homedir(),'.agents/skills'));
+    const state={root,version:context.version,packageName:JSON.parse(fs.readFileSync(path.join(context.packageRoot,'package.json'))).name,status:'pending',hub,nodeId,nodeName:o.nodeName||old?.nodeName||os.hostname(),codex,daemonSocket:d.socket,allowed,service,skillsDir,binary,socket:path.join(root,'mcp.sock'),nodeConfig:path.join(root,'node.json'),unit:'codex-mesh-'+crypto.createHash('sha256').update(root).digest('hex').slice(0,12)+'.service'};
+    const current=mcp(codex);
+    if(current&&!matchesMcp(current,old||state))throw new Error('Existing mesh MCP registration is unmanaged; preserve it or explicitly remove it before setup');
+    const target=path.join(skillsDir,'codex-mesh');
+    if(fs.existsSync(target)&&(!fs.existsSync(path.join(target,'.codex-mesh-npm'))||fs.lstatSync(target).isSymbolicLink()))throw new Error('Existing codex-mesh Skill is unmanaged; move it aside explicitly before setup');
+    const node={node_id:nodeId,node_name:state.nodeName,hub_url:hub.replace(/^http:/,'ws:').replace(/^https:/,'wss:'),token_file:path.join(root,'node.token'),state_dir:path.join(root,'state'),codex,app_server_endpoint:'unix://'+d.socket,stock_message_input:true,local_mcp_socket:state.socket,allowed_directories:allowed,auto_wake:true,max_auto_wakes:20};
+    const different=!old||old.binary!==binary||!fs.existsSync(state.nodeConfig)||JSON.stringify(json(state.nodeConfig))!==JSON.stringify(node)||readToken(path.join(root,'node.token'))!==token||old.service!==service;
+    let running=old&&serviceAlive(old);
+    if(running&&different) {
+      const health=await localHealth(old.socket);
+      if(health.enrolled_count||health.active_count)throw new Error('Upgrade/configuration deferred: enrolled sessions may have work. Leave Mesh in those sessions, then rerun setup; the running Node is unchanged');
+      await stopService(old);running=false;
+    }
+    if(old?.process&&!running&&old.service==='process'&&procInfo(old.process.pid)&&!ownedProcess(old.process))throw new Error('Saved Node PID ownership does not match; refusing to control another process');
+    if(running&&old.process)state.process=old.process;
+    write(file,state); // Pending until actual Node/MCP/Skill checks pass.
+    write(path.join(root,'node.token'),token+'\n');write(state.nodeConfig,node);
+    if(!running)await startService(state);
+    safeManagedSkill(state,path.join(context.packageRoot,'skills/codex-mesh'));
+    command(codex,['mcp','add','mesh','--',state.binary,'mcp','--socket',state.socket]);
+    if(o.adminTokenFile) {
+      const admin=readToken(path.resolve(o.adminTokenFile));await request(hub,'/v1/rpc',admin,{id:'setup-admin',method:'mesh.list_agents',params:{limit:1}});
+      write(path.join(root,'admin.token'),admin+'\n');write(path.join(root,'management.json'),{version:context.version,hub,tokenFile:path.join(root,'admin.token')});
+    }
+    const checks=await inspect(state,context,false);
+    const failures=checks.filter(c=>!c.ok);if(failures.length)throw new Error('Setup incomplete: '+failures.map(c=>c.name+': '+c.fix).join('; '));
+    state.status='ready';write(file,state);
+    console.log(`Mesh ${context.version} setup ready (${service}). No Codex session enrolled.\nOpen ordinary codex in an allowed project, then: $codex-mesh 加入 Mesh\nRun codex-mesh doctor to check readiness.`);
+  }finally{fs.closeSync(fd);fs.rmSync(lock,{force:true});}
+}
+async function inspect(state,context,requireReady=true) {
+  const checks=[];
+  async function check(name,fn,fix){try{await fn();checks.push({name,ok:true});}catch{checks.push({name,ok:false,fix});}}
+  await check('configuration',()=>{privateDir(state.root);privateFile(path.join(state.root,'installation.json'));privateFile(state.nodeConfig);const node=json(state.nodeConfig);if(node.node_id!==state.nodeId||node.local_mcp_socket!==state.socket||JSON.stringify(node.allowed_directories)!==JSON.stringify(state.allowed)||state.allowed.some(p=>fs.realpathSync(p)!==p))throw Error();if(requireReady&&state.status!=='ready')throw Error();if(state.version!==context.version)throw Error();},'Run codex-mesh setup again with this version; incomplete setup is not ready.');
+  await check('binary/Skill version',()=>{if(command(state.binary,['--version'])!==`codex-mesh ${context.version}`||hash(state.binary)!==hash(context.binary))throw Error();const text=fs.readFileSync(path.join(state.skillsDir,'codex-mesh/SKILL.md'),'utf8');if(!text.includes(`version: "${context.version}"`)||text!==fs.readFileSync(path.join(context.packageRoot,'skills/codex-mesh/SKILL.md'),'utf8'))throw Error();},'Run setup to refresh stable binary and managed Skill; leave enrolled sessions before upgrading.');
+  await check('node credential/Hub',async()=>{const grant=await request(hubUrl(state.hub),'/v1/node/check',readToken(path.join(state.root,'node.token')));if(grant.node_id!==state.nodeId||grant.version!==context.version)throw Error();},'Check private node token (chmod 600), SSH tunnel/Hub URL, node UUID and matching Hub version.');
+  await check('owning Codex daemon',()=>{const d=daemon(state.codex,state.daemonSocket);if(d.socket!==state.daemonSocket)throw Error();},'Start the owning ordinary Codex daemon; rerun setup if its socket changed.');
+  await check('Node service',async()=>{if(!serviceAlive(state))throw Error();const h=await localHealth(state.socket);if(h.node_id!==state.nodeId||h.version!==context.version||!h.hub_connected)throw Error();},'Inspect private node.log and rerun setup. Never restart the user Codex daemon for a Mesh upgrade.');
+  await check('MCP registration',()=>{if(!matchesMcp(mcp(state.codex),state))throw Error();},'Run setup in the same CODEX_HOME used by your ordinary Codex.');
+  await check('MCP initialize/tools',()=>{const messages=[{jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'mesh-doctor',version:context.version}}},{jsonrpc:'2.0',id:2,method:'tools/list',params:{}}];const output=command(state.binary,['mcp','--socket',state.socket],{input:messages.map(m=>JSON.stringify(m)+'\n').join('')});const replies=output.split('\n').map(JSON.parse);if(!replies.find(r=>r.id===1&&r.result)||replies.find(r=>r.id===2)?.result?.tools?.length!==8)throw Error();},'Repair the managed Node/socket and rerun setup; doctor never calls mesh_join.');
+  await check('Skill installation',()=>{const target=path.join(state.skillsDir,'codex-mesh');if(!fs.existsSync(path.join(target,'.codex-mesh-npm'))||fs.lstatSync(target).isSymbolicLink())throw Error();},'Run setup with the intended --skills-dir and open/reload a Codex session.');
+  if(fs.existsSync(path.join(state.root,'management.json')))await check('management credential/Hub',async()=>{privateFile(path.join(state.root,'management.json'));const m=json(path.join(state.root,'management.json'));await request(hubUrl(m.hub),'/v1/rpc',readToken(m.tokenFile),{id:'doctor-manager',method:'mesh.list_agents',params:{limit:1}});},'Repair the separately saved management token with setup --manager.');
+  return checks;
+}
+export function savedAgentArgs(args) {
+  if(args.includes('--help')||args.includes('-h'))return args;
+  const has=name=>args.some(a=>a===name||a.startsWith(name+'='));
+  const explicit=has('--hub')&&has('--token-file');if(explicit)return args;
+  const file=path.join(home(),'management.json');
+  if(!fs.existsSync(file))throw new Error('Management configuration missing. Run setup --manager --hub URL --admin-token-file FILE, or pass agents --hub URL --token-file FILE');
+  privateFile(file);const saved=json(file);hubUrl(saved.hub);readToken(saved.tokenFile);
+  return [...args,...(!has('--hub')?['--hub',saved.hub]:[]),...(!has('--token-file')?['--token-file',saved.tokenFile]:[])];
+}
+export async function main(args,context) {
+  const [action,...rest]=args;const o=options(rest);
+  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL --token-file FILE [--node-id UUID] --allow-dir DIR...\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nCredentials are FILE paths only; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; no install hooks restart services.`);return;}
+  if(action==='setup')return setup(o,context);
+  const root=home();const file=path.join(root,'installation.json');let checks;
+  if(fs.existsSync(file)){try{checks=await inspect(json(file),context);}catch{checks=[{name:'configuration',ok:false,fix:'Saved installation configuration is incomplete/invalid; rerun setup with explicit options after preserving its private runtime state.'}];}}
+  else if(fs.existsSync(path.join(root,'management.json'))){
+    try{const s=json(path.join(root,'management.json'));if(s.version!==context.version)throw Error();privateDir(root);privateFile(path.join(root,'management.json'));await request(hubUrl(s.hub),'/v1/rpc',readToken(s.tokenFile),{id:'doctor',method:'mesh.list_agents',params:{limit:1}});checks=[{name:'management config/Hub',ok:true}];}catch{checks=[{name:'management config/Hub',ok:false,fix:'Run setup --manager with a private management token and reachable Hub.'}];}
+  }else checks=[{name:'configuration',ok:false,fix:'Run codex-mesh setup (or setup --manager for management-only use).'}];
+  if(o.json)console.log(JSON.stringify({version:context.version,ok:checks.every(c=>c.ok),checks},null,2));
+  else for(const c of checks)console.log(`${c.ok?'OK':'FAIL'} ${c.name}${c.fix?' — '+c.fix:''}`);
+  if(checks.some(c=>!c.ok))process.exitCode=1;
+}

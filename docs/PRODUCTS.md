@@ -1,6 +1,10 @@
 # 三个使用入口
 
 Codex Mesh 的日常入口是服务端、普通 Codex 接入、集群管理工具。
+三个入口现已绑定到同一个 **0.2.0 npm 包**及发布版本，包含预编译 Rust
+二进制、启动器和 Skill。普通用户从 [INSTALL.md](INSTALL.md) 的 npm/setup/doctor
+流程开始；下文底层命令也供运维使用。
+
 仓库构建一个独立的 `codex-mesh` 可执行文件，按子命令提供服务；Skill
 独立放在 `skills/codex-mesh/`。日常工作继续运行普通 `codex`。
 
@@ -35,8 +39,8 @@ codex-mesh hub --bind 127.0.0.1:9010 \
 ```
 
 每台机器分配独立的节点 token，管理工具使用独立的 client token。原始 token
-仅保存在相应客户端的私有文件中。Hub 当前通过凭据文件加载配置；变更需要
-在已登记工作空闲后重启自己管理的 Hub 服务。
+仅保存在相应客户端的私有文件中。0.2.0 的 `credentials issue` 在 Hub 主机签发私有 token 文件并原子更新授权；
+新连接读取更新后的凭据文件，无需重启 Hub。既有连接不会即时撤权。
 
 “公网服务器”指 Hub 的部署位置。目前验证的远程访问方式为认证 SSH 隧道，
 Hub 仍监听 loopback。它不能直接以明文方式暴露到公网。客户端有直接 SSH

@@ -29,6 +29,40 @@ semantics and measured coverage described in docs/STOCK_CODEX.md. Small
 operator-published artifacts can be downloaded through an opt-in bounded reader;
 see [artifact exports](docs/ARTIFACTS.md).
 
+## npm 安装与普通用户接入
+
+同一个 **0.2.0** 包包含 Rust Hub/Node/MCP/管理命令、启动器和 Skill。
+普通用户不需要 Rust、源码仓库或本地编译。目前已打包平台为 Linux x86_64、
+glibc >=2.35，Node.js >=24.19.0；其他平台会明确报错。
+
+npm 非作用域名 `codex-mesh` 已被占用。本次使用未发布占位名
+`@codex-mesh-local/cli` 完成本地打包验收，未宣称该 scope 的发布权限。
+在发布账号/最终名称授权前，安装本地产物：
+
+```sh
+npm install -g /absolute/path/codex-mesh-local-cli-0.2.0.tgz
+codex-mesh setup
+codex-mesh doctor
+codex
+```
+
+在新的普通 Codex 会话中输入 `$codex-mesh 加入 Mesh`。
+`setup` 交互式收集 Hub、节点凭据文件和目录白名单，也提供
+`--non-interactive` 模式。它配置稳定路径下的后台 Node、MCP 和 Skill；
+安装/检查不登记会话。服务端用同包的 `credentials issue` 签发独立节点和管理
+凭据。管理端保存配置后，直接 `codex-mesh agents`。
+
+同一个本地 tarball 可用于 npx 按需启动 MCP：
+
+```sh
+npx --yes --package=/absolute/path/codex-mesh-local-cli-0.2.0.tgz \
+  codex-mesh mcp --socket /absolute/private/mesh/mcp.sock
+```
+
+完整安装、签发、SSH 接入、非交互配置、管理配置、doctor 与升级说明见
+[INSTALL.md](docs/INSTALL.md)。默认使用 systemd user 服务；升级 npm 本身不会
+重启 Node 或用户 daemon，改变配置/版本时需要在会话退出 Mesh 后重新 setup。
+
 ## Build
 
 ```sh
@@ -96,9 +130,10 @@ An additional opt-in path lets an unmodified Codex session use Mesh through a
 private local MCP adapter while its Node attaches to the same native daemon.
 Explicit joins preserve the native thread ID; request messages can wake the
 original thread through the native queue, with generated source headers.
-Install the included [codex-mesh Skill](skills/codex-mesh/SKILL.md) together with
-the local MCP registration using `scripts/install-stock-skill.py` after Node
-provisioning. In a new ordinary `codex` session, ask:
+Use `codex-mesh setup` to install the included
+[codex-mesh Skill](skills/codex-mesh/SKILL.md), provision the local Node connection
+and register MCP. The older `scripts/install-stock-skill.py` remains a source-tree
+operator helper, not the npm user flow. In a new ordinary `codex` session, ask:
 
 ```text
 $codex-mesh 加入 Mesh，列出在线机器和 Agent。

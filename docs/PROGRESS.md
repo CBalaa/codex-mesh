@@ -380,3 +380,102 @@ pagination regression (501 rows) and terminal-output control-character test.
 Host setup is still an operator procedure, not a generic fleet installer; only
 ascend has ordinary-daemon MCP setup. No keyboard TUI acceptance or new remote
 ordinary-Codex enrollment acceptance. No push/publication.
+
+## 2026-12-05 — npm 0.2.0 distribution and ordinary-user onboarding
+
+Implemented one release family rather than a second Mesh implementation:
+Rust workspace/binary, npm metadata/release manifest and Skill metadata are 0.2.0.
+The npm launcher selects/checks the bundled Linux x64 GNU binary, verifies its
+SHA-256 and reported version, and forwards existing hub/node/mcp/agents commands.
+JavaScript provides local setup/doctor only. No install hook, runtime dependency,
+consumer compiler or binary download is needed. Maintainer pack script creates an
+allowlisted stage, invokes npm pack, and emits a local tarball under artifacts/.
+
+Registry check on December 5 returned existing unscoped codex-mesh@0.1.0, with no
+proof of ownership. Local release name is @codex-mesh-local/cli@0.2.0, explicitly
+an unpublished placeholder scope pending operator authorization. Nothing was
+published, pushed or uploaded as a remote Release.
+
+Setup now has interactive and non-interactive paths, independent management-only
+configuration, private saved per-node credentials, destination-canonical allowlists,
+ordinary Codex/owning daemon detection, stable version/hash program copies,
+uniquely managed systemd user services, an explicit detached-process backend,
+managed Skill installation and native MCP registration. It preserves unrelated
+MCP entries and rejects unmanaged Mesh conflicts. Install/setup never enrolls a
+thread. Same configuration reuses the running Node; changed configuration/version
+is deferred while any sessions are enrolled. No user Codex daemon restart/update.
+A lock and pending/ready record expose incomplete setup; rerun repairs managed
+partial installation. Unclean stale locks require the documented ownership check
+and explicit stale-lock removal, rather than stealing a live setup lock.
+
+Doctor validates saved configuration and private file modes, binary/Skill/version
+consistency, authenticated Hub admission, native daemon rendezvous/target socket
+ownership, managed Node connectivity, MCP registration/initialize/eight-tool list,
+and Skill installation. It reports fixes/nonzero status, without session joins,
+inference or unjoined-history reads. Separate management settings power agents
+without required explicit flags, retaining individual/both explicit overrides.
+HTTP(S) checks use a direct Agent so environment proxy settings cannot receive
+bearer credentials; a regression exercises NODE_USE_ENV_PROXY=1 and an HTTP proxy.
+
+Closed the missing server provisioning link: local Hub-host `credentials issue`
+creates independent node/client token files and atomic hashed grants, with
+idempotent recovery and name/conflict checks. New Hub authentication rereads the
+private grant file; admission does not need a Hub restart. Existing authenticated
+connections retain their grant (not immediate hot revocation). Node admission
+GET /v1/node/check and private Node health perform no Agent enrollment. No native
+upstream patches changed. Stable Rust unit committed as ddc203b.
+
+Supported artifact is Linux x86_64 with glibc >=2.35 and Node >=24.19.0. Measured:
+Ubuntu 22.04/glibc2.35, Node24.19.0, npm11.17.0, ordinary CLI0.173.0 and owning
+native daemon0.174.0. Only this platform was built/executed. Other OS/architectures,
+musl and old glibc are rejected. Daemon0.173/0.174 is the guarded known protocol
+range; npm real acceptance targets0.174.0. No generic multi-platform claims.
+
+Release binary SHA256:
+531429c37563df5f487b5813db4981c29151d94e030347e2b6051bb84cc442c9.
+Final candidate tarball SHA256:
+9fdcc0c86919ba1ec98c5c9b25887dc916667dbbcd01aea944a3e8476b3cc5a8.
+Pack includes 12 explicitly allowed files (~5.67MB compressed); no credentials,
+sessions, databases, Rust toolchain, target tree or npm install hooks.
+
+Intermediate real acceptance .mesh/npm-install-fourth.json passed36 checks,
+including default systemd and process services, isolated new native daemons,
+installed global MCP/Skill, actual model join/query/send, auto-wake, 29*31=899
+reply, inbox, Hub-side leave cleanup, repeated/deferred setup, manager-only setup,
+permission failure/repair and pending recovery. This predates the final direct
+HTTP Agent hardening; final artifact acceptance is recorded below when complete.
+
+All acceptance infrastructure is isolated: npm global prefix/cache, HOME,
+CODEX_HOME, credentials, Hub, Node state, services and native daemons. Native model
+authentication is referenced read-only through a private auth symlink; histories
+are never copied. New test sessions only. Existing installed Codex and the actual
+project fleet/daily Mesh Skill/MCP configuration are not upgraded by these tests.
+
+Final exact-artifact acceptance completed: `.mesh/npm-install-final-verified.json`
+**39/39 passed** against the tarball digest above. It adds interactive PTY setup,
+actual wrong-role credential setup failure (pending, doctor fails) and successful
+rerun recovery to the previous36 checks. Known native test IDs:
+01a2448d-fe5b-71e3-aef3-62d63d2c56f0 and
+01a2448e-8267-7fb0-8851-0469df759026. Native models queried peers, sent one request,
+auto-woke, returned899 through real MCP, read the inbox and left. Hub had no
+remaining joined test members. Both private native daemons, managed Nodes and
+Hub were stopped; the unique fixture systemd unit was disabled/removed.
+
+`.mesh/npm-pagination-final.json` verifies the installed **final** package against
+an explicitly synthetic authenticated501-row metadata endpoint: JSON/table both
+walk offsets0,500, return501 distinct IDs and preserve native execution paths.
+This is not a claim of501 real native Agents. Four npm tests pass, including
+proxy bypass with NODE_USE_ENV_PROXY=1; workspace44 passed,1 ignored, formatting,
+Clippy warnings denied, Skill validation and Python compilation pass. Package
+source prepack now refuses an incomplete source-tree tarball and directs the
+maintainer to the staged pack builder; consumer tarball has no lifecycle scripts.
+
+Remaining limits: only Linuxx64 GNU was built/run; no npm publication or scope
+ownership; Hub remains loopback/SSH (public TLS still unverified); no remote-host
+npm deployment or keyboard Codex TUI acceptance. The real native tests are two
+logical nodes on one physical host. No automatic migration of unmanaged old
+Skill/MCP registrations, no hot connection revocation, no daemon restart during
+upgrades, no rollback across concurrent file stores/exactly-once claim. Process
+backend needs setup after reboot; systemd default requires a working user manager.
+Existing actual fleet remains its prior0.1 deployment;0.2 setup deliberately
+requires a matching0.2 Hub. It was not silently upgraded during isolation tests.

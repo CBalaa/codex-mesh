@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Local tarball -> isolated npm/global+npx -> setup/doctor -> real native daemon MCP.
+
+Only new isolated HOME/CODEX_HOME daemons, managed Nodes and explicitly owned
+threads are touched. Existing Codex authentication is referenced read-only by a
+private auth symlink; no private sessions are enumerated or copied.
+"""
+import argparse
+import asyncio
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import select
+import tempfile
+import time
+import tomllib
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('npm_stock_probe', ROOT/'scripts/probe-stock-mcp.py')
+stock = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(stock)
+
+
+def toml_document(data):
+    lines=[]
+    def emit(table, prefix=()):
+        simple={k:v for k,v in table.items() if not isinstance(v,dict)}
+        if prefix: lines.append('['+'.'.join(json.dumps(k) for k in prefix)+']')
+        for k,v in simple.items(): lines.append(json.dumps(k)+' = '+json.dumps(v))
+        lines.append('')
+        for k,v in table.items():
+            if isinstance(v,dict): emit(v,(*prefix,k))
+    emit(data)
+    return '\n'.join(lines)
+
+
+async def run(args):
+    evidence_path=args.evidence.resolve()
+    if evidence_path.exists(): raise FileExistsError('refusing to replace evidence')
+    runtime=Path(tempfile.mkdtemp(prefix='mn-',dir=Path.home()/'.local/share'))
+    runtime.chmod(0o700)
+    snapshot=runtime/'release.tgz';shutil.copyfile(args.tarball,snapshot);args.tarball=snapshot
+    evidence={'runtime':str(runtime),'tarball':str(args.tarball),'tarball_sha256':hashlib.sha256(args.tarball.read_bytes()).hexdigest(),'checks':{},'passed':False,'mock_model':False,'daemon_setup':'new isolated native daemons, original managed package referenced read-only','threads':[]}
+    processes=[];clients=[];nodes=[]
+    codex=shutil.which('codex')
+    original_home=Path.home()
+    original_codex=Path(os.environ.get('CODEX_HOME',original_home/'.codex'))
+    status=json.loads(subprocess.check_output([codex,'app-server','daemon','version'],text=True))
+    managed=Path(status['managedCodexPath']).parent.parent
+    providers=tomllib.loads((original_codex/'config.toml').read_text())
+    prefix=runtime/'prefix'
+    npm_env={**os.environ,'npm_config_cache':str(runtime/'npm-cache')}
+
+    def check(name,condition):
+        evidence['checks'][name]=bool(condition)
+        stock.helpers.private_json(evidence_path,evidence)
+        print(('PASS ' if condition else 'FAIL ')+name,flush=True)
+        if not condition: raise AssertionError(name)
+
+    def command(argv,env=None,check_exit=True,input=None,timeout=45):
+        result=subprocess.run([str(a) for a in argv],env=env or npm_env,text=True,input=input,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
+        if check_exit and result.returncode:
+            # Neither arguments nor stdout contain tokens; don't dump private logs/config.
+            raise RuntimeError(f'command failed {Path(str(argv[0])).name} {argv[1:3]}: '+result.stderr[-1500:])
+        return result
+
+    def start(argv,env,name):
+        log=open(runtime/(name+'.log'),'wb');p=subprocess.Popen([str(a) for a in argv],env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=log);log.close();processes.append(p);return p
+
+    async def until(fn,label,timeout=35):
+        end=time.monotonic()+timeout
+        while time.monotonic()<end:
+            try:
+                value=await fn()
+                if value:return value
+            except (OSError,RuntimeError):pass
+            await asyncio.sleep(.2)
+        raise TimeoutError(label)
+
+    def interactive_repeat(cli,env):
+        master,slave=os.openpty()
+        proc=subprocess.Popen([str(cli),'setup'],env=env,stdin=slave,stdout=slave,stderr=slave,close_fds=True)
+        os.close(slave);text='';end=time.monotonic()+50
+        # Existing configuration defaults: hub, token-file reuse, node UUID, allow-dir.
+        prompts=['Hub URL [','Node token FILE path','Node UUID [','Allowed project directory [']
+        answered=set()
+        try:
+            while time.monotonic()<end:
+                ready,_,_=select.select([master],[],[],.1)
+                if ready:
+                    try:text+=os.read(master,65536).decode(errors='replace')
+                    except OSError:break
+                    for prompt in prompts:
+                        if prompt in text and prompt not in answered and ': ' in text[text.index(prompt):]:
+                            os.write(master,b'\n');answered.add(prompt)
+                if proc.poll() is not None:break
+            if proc.poll() is None:proc.terminate();proc.wait(timeout=5);raise TimeoutError('interactive setup; answered '+str(sorted(answered)))
+            return proc.wait()==0 and 'setup ready' in text
+        finally:os.close(master)
+
+    def service_pid(state,env):
+        if state['service']=='process':return state['process']['pid']
+        return int(command(['systemctl','--user','show',state['unit'],'-p','MainPID','--value'],env).stdout)
+
+    try:
+        with tarfile.open(args.tarball) as tar:
+            names=tar.getnames()
+            check('TarballContainsOnlyReleaseFiles',all(not any(part in n for part in ('auth.json','.token','.sqlite','.git/','node_modules/','target/','.mesh/')) for n in names))
+            check('TarballIncludesBinaryAndSkill',any(n.endswith('linux-x64-gnu/codex-mesh') for n in names) and any(n.endswith('codex-mesh/SKILL.md') for n in names))
+        command(['npm','install','--global','--prefix',prefix,args.tarball,'--no-audit','--no-fund'])
+        cli=prefix/'bin/codex-mesh'
+        check('GlobalInstallVersion',command([cli,'--version']).stdout.strip()=='codex-mesh 0.2.0')
+        npx=['npm','exec','--yes','--package='+str(args.tarball),'--','codex-mesh']
+        check('NpxLocalTarballVersion',command(npx+['--version'],timeout=90).stdout.strip()=='codex-mesh 0.2.0')
+        hubdir=runtime/'hub';hubdir.mkdir(mode=0o700)
+        issue=command([cli,'credentials','issue','--credentials',hubdir/'credentials.json','--token-file',hubdir/'admin.token','--name','accept-manager','--role','client'])
+        hub=start([cli,'hub','--bind','127.0.0.1:0','--database',hubdir/'hub.sqlite','--credentials',hubdir/'credentials.json'],npm_env,'hub')
+        async def hub_port():
+            # Launcher owns a child Rust Hub; find only its direct owned child.
+            childfile=Path(f'/proc/{hub.pid}/task/{hub.pid}/children')
+            for pid in childfile.read_text().split():
+                class Child:
+                    def __init__(self,pid):self.pid=int(pid)
+                    def poll(self):return None
+                port=stock.helpers.owned_hub_port(Child(pid))
+                if port:return port
+            return None
+        port=await until(hub_port,'owned packaged Hub port')
+        admin=(hubdir/'admin.token').read_text().strip()
+        check('NewHubInitiallyHasNoAgents',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
+        hub_url=f'http://127.0.0.1:{port}'
+        for name in ('a','b'):
+            base=runtime/name;base.mkdir(mode=0o700)
+            ch=base/'c';ch.mkdir(mode=0o700)
+            # Only provider configuration, never histories/MCP/global policy.
+            config={k:providers[k] for k in ('model_provider','model_providers') if k in providers}
+            config.update({'model':args.model,'model_reasoning_effort':'low','approval_policy':'on-request','sandbox_mode':'read-only'})
+            stock.helpers.private_write(ch/'config.toml',toml_document(config))
+            if (original_codex/'auth.json').exists():(ch/'auth.json').symlink_to(original_codex/'auth.json')
+            pkg=ch/'packages/app-server-daemon';pkg.mkdir(parents=True,mode=0o700);(pkg/'current').symlink_to(managed)
+            workspace=base/'work';workspace.mkdir(mode=0o700)
+            mesh=base/'mesh'
+            env={**npm_env,'HOME':str(base),'CODEX_HOME':str(ch),'CODEX_MESH_HOME':str(mesh)}
+            issue=json.loads(command([cli,'credentials','issue','--credentials',hubdir/'credentials.json','--token-file',hubdir/(name+'.token'),'--name','accept-'+name,'--role','node']).stdout)
+            # Issue AFTER Hub startup exercises hot admission, no Hub restart.
+            node={'name':name,'env':env,'root':mesh,'home':ch,'workspace':workspace,'id':issue['node_id']}
+            nodes.append(node)
+            command([codex,'app-server','daemon','start'],env)
+            daemon=json.loads(command([codex,'app-server','daemon','version'],env).stdout)
+            check(name+'IsolatedOwningDaemon',daemon['status']=='running' and str(base) in daemon['socketPath'])
+            daemon_env=env.copy()
+            if name=='a' and args.systemd:env={**env,'HOME':str(original_home)}
+            service='systemd' if name=='a' and args.systemd else 'process'
+            node.update({'env':env,'daemon_env':daemon_env})
+            setup=[cli,'setup','--non-interactive','--hub',hub_url,'--token-file',hubdir/(name+'.token'),'--node-id',issue['node_id'],'--node-name','npm-'+name,'--allow-dir',workspace,'--codex',codex,'--service',service,'--skills-dir',ch/'skills']
+            if name=='a':setup+=['--admin-token-file',hubdir/'admin.token']
+            result=command(setup,env,timeout=90)
+            check(name+'SetupReady','setup ready' in result.stdout)
+            installed=json.loads((mesh/'installation.json').read_text())
+            node.update({'setup':setup,'daemon':daemon,'installed':installed})
+            check(name+'StableServicePath',str(mesh/'releases') in installed['binary'] and 'npm-cache' not in installed['binary'])
+            check(name+'DoctorReady',json.loads(command([cli,'doctor','--json'],env).stdout)['ok'])
+            before=service_pid(installed,env)
+            command(setup,env,timeout=90)
+            check(name+'RepeatedSetupKeepsProcess',service_pid(json.loads((mesh/'installation.json').read_text()),env)==before)
+            if name=='b':check('InteractiveSetupReusesSafeDefaults',interactive_repeat(cli,env))
+            client=await stock.stock_client(Path(daemon['socketPath']),args.timeout);clients.append(client);node['client']=client
+            skills=await client.call('skills/list',{'cwds':[str(workspace)],'forceReload':True})
+            matching=[s for row in skills['data'] for s in row.get('skills',[]) if s['name']=='codex-mesh']
+            check(name+'InstalledSkillDiscovered',len(matching)==1 and str(ch/'skills') in matching[0]['path'])
+            node['skill']=matching[0]['path']
+            created=await client.call('thread/start',{'cwd':str(workspace),'model':args.model,'approvalPolicy':'on-request','sandbox':'read-only'})
+            client.thread=created['thread']['id'];node['thread']=client.thread;evidence['threads'].append(client.thread)
+        a,b=nodes
+        check('SetupDoctorDoNotEnroll',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
+        # Wrong credential role fails after local side effects: record pending,
+        # never claim ready, preserve the managed process and repair on rerun.
+        failed=command(a['setup']+['--admin-token-file',hubdir/'a.token'],a['env'],check_exit=False,timeout=90)
+        check('FailedSetupIsNotReady',failed.returncode!=0 and json.loads((a['root']/'installation.json').read_text())['status']=='pending' and command([cli,'doctor','--json'],a['env'],check_exit=False).returncode!=0)
+        command(a['setup'],a['env'],timeout=90)
+        check('RerunRepairsActualSetupFailure',json.loads(command([cli,'doctor','--json'],a['env']).stdout)['ok'])
+        manager=runtime/'manager';manager.mkdir(mode=0o700)
+        manager_env={**npm_env,'CODEX_MESH_HOME':str(manager)}
+        command([cli,'setup','--manager','--non-interactive','--hub',hub_url,'--admin-token-file',hubdir/'admin.token'],manager_env)
+        check('ManagerOnlyDoctorWithoutNode',json.loads(command([cli,'doctor','--json'],manager_env).stdout)['ok'])
+        check('ManagerOnlySavedAgents',json.loads(command([cli,'agents','--json'],manager_env).stdout)==[])
+        check('ExplicitManagementOverrides',json.loads(command([cli,'agents','--hub',hub_url,'--token-file',hubdir/'admin.token','--json'],npm_env).stdout)==[])
+        for n in nodes:
+            token=(hubdir/(n['name']+'.token')).read_text().strip()
+            check(n['name']+'TokenNotInLogsOrPackage',token.encode() not in args.tarball.read_bytes() and token not in (n['root']/'node.log').read_text())
+        requests=[{'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2024-11-05','capabilities':{},'clientInfo':{'name':'npm-accept','version':'0.2.0'}}},{'jsonrpc':'2.0','id':2,'method':'tools/list','params':{}}]
+        reply=command(npx+['mcp','--socket',a['installed']['socket']],a['env'],input=''.join(json.dumps(r)+'\n' for r in requests),timeout=90)
+        check('NpxMcpInitializeAndEightTools',len(json.loads(reply.stdout.splitlines()[1])['result']['tools'])==8)
+        bc=b['client'];ac=a['client']
+        turn=await bc.call('turn/start',{'threadId':bc.thread,'input':[{'type':'skill','name':'codex-mesh','path':b['skill']},{'type':'text','text':'Use $codex-mesh to explicitly join this session and call mesh_whoami. Do not execute shell commands or inspect files. For later labelled Mesh tasks, respond through MCP with result/notify.'}]})
+        await bc.wait(lambda:turn['turn']['id'] in bc.completed,'recipient join')
+        async def history(c):return (await c.call('thread/read',{'threadId':c.thread,'includeTurns':True}))['thread']
+        check('RealModelSkillJoinsViaInstalledMcp',bool(stock.mcp_items(await history(bc),'mesh_join')))
+        # Repeated same setup must not restart an enrolled Node.
+        command(b['setup'],b['env'],timeout=90)
+        check('SameSetupSafeWhileEnrolled',service_pid(json.loads((b['root']/'installation.json').read_text()),b['env'])==service_pid(b['installed'],b['env']))
+        changed=command(b['setup']+['--node-name','changed'],b['env'],check_exit=False,timeout=90)
+        check('ChangedSetupDeferredWhileEnrolled',changed.returncode!=0 and 'deferred' in changed.stderr and service_pid(json.loads((b['root']/'installation.json').read_text()),b['env'])==service_pid(b['installed'],b['env']))
+        await ac.turn(f'Use $codex-mesh to explicitly join Mesh, list nodes and agents, then send exactly one request to native recipient_session_id {bc.thread}: "Compute 29*31; return the number to the header sender_session_id with message_type=result, delivery_mode=notify using Mesh MCP." Do not use shell commands or read files.')
+        check('RealModelQueriesAndSends',all([stock.mcp_items(await history(ac),t) for t in ['mesh_join','mesh_list_nodes','mesh_list_agents','mesh_send_message']]))
+        async def received():
+            inbox=await stock.local_call(a['installed']['socket'],ac.thread,'mesh_get_messages')
+            return any('899' in str(m.get('message',{}).get('content')) and m.get('message',{}).get('sender_session_id')==bc.thread for m in inbox)
+        await until(received,'real automatic wake/result',args.timeout)
+        check('AutomaticWakeAndRealMcpReply',bool(stock.mcp_items(await history(bc),'mesh_send_message')))
+        check('SavedManagementAgentsListsBoth',len(json.loads(command([cli,'agents','--json'],a['env']).stdout))==2)
+        await ac.turn('Use Mesh MCP to read my inbox, report the numeric result, then leave Mesh. Do not use shell commands.')
+        check('RealModelInboxAndLeave',all([stock.mcp_items(await history(ac),t) for t in ['mesh_get_messages','mesh_leave']]))
+        await stock.local_call(b['installed']['socket'],bc.thread,'mesh_leave')
+        await asyncio.sleep(1)
+        check('HubHasNoLeftTestMembers',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
+        # Negative doctor check: only this isolated saved token's mode changes.
+        token=a['root']/'node.token';token.chmod(0o644)
+        broken=command([cli,'doctor','--json'],a['env'],check_exit=False)
+        check('DoctorDetectsUnsafeTokenAndGivesFix',broken.returncode!=0 and any(not x['ok'] and x.get('fix') for x in json.loads(broken.stdout)['checks']))
+        token.chmod(0o600)
+        check('DoctorRecoversAfterPermissionRepair',json.loads(command([cli,'doctor','--json'],a['env']).stdout)['ok'])
+        # Simulate recorded pending installation; ready is only restored by checks.
+        state=json.loads((a['root']/'installation.json').read_text());state['status']='pending';stock.helpers.private_json(a['root']/'installation.json',state)
+        check('DoctorRejectsPendingInstallation',command([cli,'doctor','--json'],a['env'],check_exit=False).returncode!=0)
+        command(a['setup'],a['env'],timeout=90)
+        check('RepeatedSetupRepairsPending',json.loads(command([cli,'doctor','--json'],a['env']).stdout)['ok'])
+        evidence['passed']=True
+    except BaseException as error:
+        evidence['error']=repr(error)
+        raise
+    finally:
+        for n in nodes:
+            if n.get('thread'):
+                try:await stock.local_call(n['installed']['socket'],n['thread'],'mesh_leave')
+                except Exception:pass
+        for client in clients:await client.close()
+        for n in nodes:
+            try:
+                state=json.loads((n['root']/'installation.json').read_text())
+                # Process is started by this fixture and identity checked before kill.
+                if state['service']=='systemd':
+                    unit=original_home/'.config/systemd/user'/state['unit']
+                    if unit.exists() and unit.read_text().startswith('# Managed by codex-mesh npm setup'):
+                        command(['systemctl','--user','disable','--now',state['unit']],n['env'],check_exit=False)
+                        unit.unlink();command(['systemctl','--user','daemon-reload'],n['env'])
+                else:
+                    pid=state['process']['pid'];exe=Path(f'/proc/{pid}/exe')
+                    if exe.exists() and str(exe.resolve())==state['binary']:os.kill(pid,15)
+            except (OSError,KeyError):pass
+            try:
+                command([codex,'app-server','daemon','stop'],n.get('daemon_env',n['env']),check_exit=False,timeout=10)
+            except subprocess.TimeoutExpired:
+                evidence.setdefault('cleanup_notes',[]).append(n['name']+' native graceful stop timed out; terminate only verified test-owned daemon/children')
+                pidfile=n['home']/'app-server-daemon/daemon.pid'
+                if pidfile.exists():
+                    saved=json.loads(pidfile.read_text());pid=saved['pid'];stat=Path(f'/proc/{pid}/stat')
+                    if stat.exists() and int(stat.read_text().split(') ',1)[1].split()[19])==saved['processIdentity']['startTicks'] and ('CODEX_HOME='+str(n['home'])).encode() in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0'):
+                        children=Path(f'/proc/{pid}/task/{pid}/children').read_text().split()
+                        for child in children:
+                            try:os.kill(int(child),15)
+                            except ProcessLookupError:pass
+                        os.kill(pid,15)
+
+        for p in processes:
+            if p.poll() is None:
+                p.terminate()
+                try:p.wait(timeout=10)
+                except subprocess.TimeoutExpired:p.kill();p.wait()
+        stock.helpers.private_json(evidence_path,evidence)
+        print(json.dumps(evidence,ensure_ascii=False),flush=True)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--tarball',type=Path,required=True)
+    parser.add_argument('--evidence',type=Path,required=True)
+    parser.add_argument('--systemd',action='store_true',help='Exercise default managed systemd on node A; only its unique owned unit is touched')
+    parser.add_argument('--model',default='gpt-6.1-sol')
+    parser.add_argument('--timeout',type=int,default=240)
+    args=parser.parse_args();args.tarball=args.tarball.resolve()
+    asyncio.run(run(args))
+
+
+if __name__=='__main__':main()

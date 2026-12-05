@@ -1,5 +1,9 @@
 # Ordinary Codex with Mesh MCP
 
+For npm 0.2.0 users, use `codex-mesh setup` and `codex-mesh doctor`; see
+[INSTALL.md](INSTALL.md). The manual/source-tree workflow below is retained for
+operators and existing deployments. Do not run it over an npm-managed Skill.
+
 This is an opt-in compatibility path for the unmodified Codex CLI and its shared
 App Server/daemon. The Mesh management TUI is optional. No timer/scheduler is
 included. Validation scope and exact builds are recorded in TEST_REPORT.md.
@@ -19,8 +23,9 @@ versions may differ; check both. The socket and parent must be private and owned
 by the same user. No daemon restart or remote-control enablement is required
 just to connect locally. Do not change another running Node's backend while it
 has active work. Use distinct credentials/Node identity and a fresh state directory
-for an additional Node; provisioning Hub credentials currently requires the
-operator's existing credential-file workflow and a managed Hub restart.
+for an additional Node; on version 0.2.0, `credentials issue` on the Hub host adds per-node grants
+that new authentication reads without restarting Hub. Earlier deployed Hub
+versions need a deliberate operator upgrade before npm setup.
 
 In addition to the existing Node ID, Hub URL, token and destination directory
 allowlist, configure:

@@ -1,0 +1,193 @@
+# npm installation and ordinary Codex setup
+
+Release version: **0.2.0** (npm, Rust binary and Skill metadata).
+
+The unscoped `codex-mesh` name already exists on npm (registry check December 5,
+2026 returned 0.1.0). This repository does not assert ownership of that package.
+The local packaging name is **`@codex-mesh-local/cli`**, an unpublished placeholder.
+Do not install the unrelated unscoped package expecting this implementation.
+A final npm account/scope must be authorized before publication. No publish or
+remote Release is needed to build and test the local tarball.
+
+## Supported runtime
+
+This release packages only **Linux x86_64, glibc >=2.35**, with **Node.js >=24.19.0**.
+The measured environment is Ubuntu 22.04, glibc 2.35, Node 24.19.0, npm 11.17.0.
+No macOS, Windows, arm64 or musl artifact is shipped. The launcher rejects them
+explicitly. Native dependencies are those of the shipped Rust artifact (glibc,
+libgcc); consumers need no Rust/compiler/source tree. Ordinary Codex daemon
+0.173.x/0.174.x is the checked compatibility range; 0.174.0 is the real npm
+acceptance target. The daemon must already be running and normally authenticated.
+
+After publication under an authorized name, the intended command is:
+
+```sh
+npm install -g @codex-mesh-local/cli@0.2.0
+codex-mesh setup
+codex-mesh doctor
+```
+
+Until publication, use the tested local artifact instead:
+
+```sh
+npm install -g /absolute/path/codex-mesh-local-cli-0.2.0.tgz
+codex-mesh setup
+codex-mesh doctor
+```
+
+Installation itself has no lifecycle hook, never joins a session and never
+starts/restarts a daemon. The package contains the original Rust executable,
+stdio launcher, setup/doctor and Skill under one version/checksum manifest.
+
+## Hub and credential provisioning
+
+On the Hub host, install the same tarball/version. Issue an independent node
+credential and an independent management credential. Paths, never secret token
+values, are passed as arguments:
+
+```sh
+codex-mesh credentials issue --credentials /private/mesh-hub/credentials.json \
+  --token-file /private/mesh-hub/laptop.token --name laptop --role node
+codex-mesh credentials issue --credentials /private/mesh-hub/credentials.json \
+  --token-file /private/mesh-hub/manager.token --name manager --role client
+codex-mesh hub --bind 127.0.0.1:9010 \
+  --database /private/mesh-hub/hub.sqlite \
+  --credentials /private/mesh-hub/credentials.json
+```
+
+The issuer creates private directories/files, reports the node UUID and token
+file path without printing tokens, and preserves other grants. Transfer the node
+token file only to its node through an authenticated private channel. Transfer the
+management token only to the administrator. Hub reads atomic credential-file
+updates on new authentication; new nodes require no Hub restart. Existing
+connections retain their authenticated grant: hot revocation is not implemented.
+Reusing the same name/token file is idempotent; conflicting grants are refused.
+An interrupted issuance may leave a private token file; rerun the same command to
+complete it. Hub remains infrastructure and never schedules inference.
+
+Keep Hub on loopback and provide an authenticated SSH tunnel:
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:19010:127.0.0.1:9010 your-hub-host
+```
+
+Direct public TLS deployment remains outside measured support. Configure the
+existing secure tunnel/service to survive your desired session lifecycle.
+
+## Node setup
+
+Interactive `codex-mesh setup` asks for Hub URL, node token **file**, node UUID
+(optional, verified from Hub admission), and allowed project directories. It uses
+the existing ordinary Codex and discovers its owning daemon. It does not start,
+replace or restart Codex. If another independently owned server is used, pass
+`--daemon-socket` explicitly; ownership/mode checks still apply.
+
+For scripts:
+
+```sh
+codex-mesh setup --non-interactive \
+  --hub http://127.0.0.1:19010 \
+  --node-token-file /private/received/laptop.token \
+  --node-name laptop \
+  --allow-dir /absolute/project/one --allow-dir /absolute/project/two
+codex-mesh doctor
+```
+
+Default state is `~/.local/share/codex-mesh/npm`, mode 0700. `CODEX_MESH_HOME`
+overrides it for isolation. Node identity, canonical allowlist and private token
+are saved there. The stable executable is copied into a version/hash directory
+inside that state root. Background Node never executes from an npm/npx cache.
+The default service is a uniquely named managed **systemd user service**.
+Without a working user manager, setup fails clearly. An explicit `--service
+process` backend supports a detached same-user process with PID/start-time/exe
+ownership checks; it requires setup again after reboot and is intended for
+non-systemd/test environments. No arbitrary PID is stopped.
+
+MCP is registered with ordinary `codex mcp add mesh`, using the stable private
+binary/socket. Other MCP entries are preserved. `CODEX_HOME` selects Codex's
+normal configuration directory and must match daily use. The Skill installs into
+`~/.agents/skills/codex-mesh`; override with `--skills-dir` for isolated tests.
+Unmanaged conflicting Mesh registrations/Skills are refused rather than replaced.
+The old Python installer has a different marker: migrate it by explicitly moving
+its Skill aside and removing its Mesh MCP registration only when no work needs it.
+
+Now open ordinary `codex` in an allowlisted project and enter:
+
+```text
+$codex-mesh 加入 Mesh
+```
+
+Only this explicit request invokes `mesh_join`. Installation, setup, doctor and
+MCP initialization never join or read private histories. Incoming peer requests
+can wake that enrolled original thread through native queue/steer machinery.
+Local sandbox/approvals remain authoritative. Enqueue is the default; result
+replies use notify to avoid wake loops.
+
+## npx
+
+The same package provides every Rust subcommand, including stdio MCP:
+
+```sh
+npx --yes --package=/absolute/path/codex-mesh-local-cli-0.2.0.tgz \
+  codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
+```
+
+After publication the package argument can be the exact authorized npm
+name/version. A host still needs successful setup and a running background Node.
+`npx ... codex-mesh setup` is also supported: setup copies the executable to
+stable storage before creating the service. MCP itself can be started on demand.
+
+## Management
+
+Management credentials are distinct from node credentials. A management-only
+machine does not need Codex or a local Node:
+
+```sh
+codex-mesh setup --manager --non-interactive \
+  --hub http://127.0.0.1:19010 --admin-token-file /private/manager.token
+codex-mesh agents
+codex-mesh agents --json
+codex-mesh doctor
+```
+
+For a machine that is both node and manager, add `--admin-token-file` during node
+setup or run manager setup afterward. `agents` uses saved management settings;
+`--hub` and `--token-file` override them. It paginates all explicitly enrolled
+Agents, including offline nodes. The list is live, not a transactional snapshot.
+
+## Doctor, interruption and upgrades
+
+Doctor checks release/Skill/binary versions, private configuration/credentials,
+Hub authentication, ordinary daemon, managed Node/Hub connectivity, exact MCP
+registration and MCP initialize/tools, and installed Skill. It provides fixes and
+exits nonzero on failures. No enrollment or inference occurs. Manager-only doctor
+checks its saved management configuration and authenticated Hub access.
+
+Upgrade npm to the desired exact version, upgrade Hub deliberately, then rerun
+`setup` and `doctor`. No npm install hook restarts running services. If a Node has
+any enrolled sessions, a changed setup is deferred before stopping it. Ask those
+sessions to leave Mesh, then rerun. Unchanged setup is safe to repeat while joined.
+User Codex daemon is never restarted. Keep the existing secure Hub tunnel running.
+
+Setup records `pending` before side effects and `ready` only after actual checks.
+Interrupted/pending setup is not reported healthy; fix the reported cause and
+rerun with the same flags. A live setup lock prevents concurrent mutation. After
+an unclean process termination, verify setup is no longer running, remove only
+its reported `setup.lock`, and rerun. Do not delete runtime databases to repair an
+installation. Failed setup may leave a **managed** Node running; doctor and the
+pending record identify it, and rerun repairs it without creating a second Node.
+
+## Maintainer build (not required by users)
+
+```sh
+cargo build --release --locked
+npm test
+npm run pack:release
+# internally stages an allowlisted tree and runs npm pack --json
+```
+
+Artifacts appear under ignored `artifacts/npm/`. The pack script verifies Rust,
+npm, binary and Skill versions and writes the binary SHA-256 manifest. It never
+publishes. Tests install this tarball into an isolated npm global prefix and use
+npx against the same local artifact. See the repository docs/TEST_REPORT.md for measured scope.

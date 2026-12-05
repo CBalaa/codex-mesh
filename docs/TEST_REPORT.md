@@ -784,3 +784,107 @@ check, all-target Clippy with warnings denied, release build, Skill validator,
 Python compile and diff whitespace checks passed. No private histories or runtime
 credentials committed; no push. Public TLS, generic fleet provisioning, remote
 ordinary-daemon installation and keyboard TUI acceptance remain outside this unit.
+
+## 2026-12-05 — npm 0.2.0 build and onboarding verification
+
+Distribution package: @codex-mesh-local/cli@0.2.0 (unpublished placeholder).
+The real unscoped npm name was already occupied (registry returned0.1.0); this
+repository claims no ownership. No npm publish, remote Release or Git push.
+
+Maintainer command `npm run pack:release` stages only allowlisted package files,
+checks Rust/npm/binary/Skill version equality and calls actual `npm pack --json`.
+Consumer install uses the resultant local tarball, with no Rust/source/build step.
+Only Linux x86_64 GNU is shipped; Node24.19.0, npm11.17.0 and glibc2.35 were run.
+Other OS/architectures/musl and glibc<2.35 are rejected by platform selection.
+
+Final release binary SHA256:
+`531429c37563df5f487b5813db4981c29151d94e030347e2b6051bb84cc442c9`.
+Final candidate tarball SHA256:
+`9fdcc0c86919ba1ec98c5c9b25887dc916667dbbcd01aea944a3e8476b3cc5a8`.
+Tarball file: `artifacts/npm/codex-mesh-local-cli-0.2.0.tgz`, 5,672,823 bytes,
+12 allowlisted files. Pack manifest/evidence remains ignored under .mesh/artifacts.
+Installed fixtures retain immutable copies of their exact tested tarball; later
+packaging does not substitute bytes into previous evidence.
+
+New source tests: local credential issuance permissions/idempotence/conflicts;
+new grant authentication against a running Hub object without restarting it or
+enrolling a thread; npm unsupported platform cases, management saved/explicit
+arguments and file modes; absence of install hooks/runtime build dependencies;
+direct authenticated Hub access despite enabled Node environment HTTP proxies.
+Rust suite:44 passed,1 ignored. npm suite:4 passed. Formatter/Clippy warnings-denied,
+release build, Python compile and Skill quick_validate passed.
+
+Real npm integration uses installed global CLI and npx from local tarball, two
+new isolated HOME/CODEX_HOME native daemons using the existing stock0.174.0 managed
+package read-only (CLI0.173.0), a new packaged Hub, freshly issued node/client
+grants, default managed systemd Node A and explicit process Node B. Provider
+configuration is copied only into private runtime; auth is referenced by private
+symlink, never packaged or uploaded. No development thread/session enumeration.
+Only model calls in known new test threads use read-only sandbox/on-request
+policy; original probe frontend approves Mesh MCP calls and declines native
+execution/file approval requests. There are no fake model/Mesh tool results.
+
+Intermediate .mesh/npm-install-fourth.json passed36 checks and returned899 via
+actual automatic wake and MCP reply. Its own retained tarball SHA256 is
+84e3d08e3b1a3d12d545907785fcc4ddc986976932e3d57bce3672d86ecca8c4;
+it is not substituted for the final candidate.
+
+Failed runs are retained and not counted as acceptance:
+
+- .mesh/npm-install-first.json: isolated test config used removed native
+  approval_policy=untrusted; corrected to supported on-request plus read-only.
+- .mesh/npm-install-second.json: setup incorrectly rejected native private
+  rendezvous symlink; fixed to the existing Rust owner/two-parent/target checks.
+- .mesh/npm-install-third.json: Python async-generator predicate bug after real
+  send; cleanup native stop timed out. Only its known test daemon/startTicks/
+  CODEX_HOME and child were verified and terminated, then the probe was corrected.
+- .mesh/npm-install-final.json: pseudo-terminal driver sent defaults before
+  successive readline questions, losing replies; the harness now answers each
+  observed prompt. This was not successful interactive acceptance.
+
+Packaged pagination .mesh/npm-pagination-final.json uses an explicitly synthetic
+501-row authenticated HTTP metadata fixture (not claimed as actual native
+Agents). Both --json and table traverse offsets0,500, return501 unique rows and
+preserve native paths. Existing Rust authenticated loopback501-row regression
+also passed. Real Hub acceptance separately checks the two actual native peers.
+
+Final exact-artifact `.mesh/npm-install-final-verified.json`: **39/39 passed**,
+tarball digest `9fdcc0c86919ba1ec98c5c9b25887dc916667dbbcd01aea944a3e8476b3cc5a8`.
+All test state is private and isolated; no mock inference or tool outputs.
+
+| Scope | Measured result |
+| --- | --- |
+| Release contents | Binary and versioned Skill in12 allowlisted files; no runtime/auth/history/database files |
+| Global install/npx | npm install --global into an isolated prefix; local-tarball npm exec version and real MCP initialize/eight tools |
+| Actual setup | New credentials issued after Hub startup; both ordinary isolated owning daemons discovered without restart |
+| Background runtime | Default managed systemd Node A and explicit detached-process Node B; stable copied binaries outside npm cache |
+| Repeat/interactive | Same setup retains PID; PTY interactive setup accepts saved defaults |
+| Failed setup/recovery | Wrong-role management credential fails, leaves pending, doctor fails; correct rerun repairs it |
+| Manager | Manager-only setup/doctor without local Node, saved agents configuration and explicit overrides |
+| Privacy | Setup/doctor and MCP discovery leave Hub membership empty; no private histories read |
+| Skill/native identity | Native skills/list discovers installed Skill; actual model explicitly joins via global MCP |
+| Upgrade guard | Unchanged setup while joined retains Node; changed setup is deferred without replacing running process |
+| Real communication | Native peer query/send, automatic wake and actual MCP result29*31=899 |
+| Inbox/leave | Model reads inbox/leaves; after delayed events Hub has no remaining joined test IDs |
+| Doctor failures | Unsafe token mode and pending installation fail with repair guidance; repaired configurations pass |
+
+Native test IDs: `01a2448d-fe5b-71e3-aef3-62d63d2c56f0` and
+`01a2448e-8267-7fb0-8851-0469df759026`. The local fixture systemd unit was removed,
+process Node and private owning daemons/Hub stopped. Existing actual project
+services, daily MCP/Skill and user Codex were not replaced. Exact tested tarball
+is retained privately at the runtime path recorded in evidence.
+
+Final packaged pagination evidence validates501 synthetic metadata rows over an
+authenticated real HTTP socket, offsets0/500 for both JSON and table. It is
+explicitly separate from the two real native Agents. The4 npm and44 Rust tests
+passed (1 Rust integration test remains conditionally ignored; the separate
+real-model npm acceptance above was actually run). Source prepack guard prevents
+accidentally packing an incomplete source checkout; staging runs npm pack on the
+actual distributable and strips source lifecycle scripts.
+
+Remaining unverified scope: other platforms/architectures/musl, remote physical
+host npm deployment, public TLS, keyboard TUI, an actual subsequent-version npm
+upgrade/reboot persistence acceptance. The changed-configuration guard and both
+service backends were exercised; future-version artifacts were not invented.
+All39 real checks are on one physical host with two logical nodes. Native daemon
+0.174.0 was actually exercised, not every patch in the guarded0.173/0.174 range.

@@ -336,3 +336,18 @@ native user-input role. The Hub permits steer only for a recipient advertising
 this opt-in. Native queue IDs/client message IDs are journaled; exact matching
 native history can reconcile completion after missed events. Uncertain native
 mutations are not automatically re-enqueued. See STOCK_CODEX.md for limits.
+
+## npm 0.2.0 host admission and diagnostics
+
+`GET /v1/node/check` takes the private per-node bearer credential and returns
+`{node_id,role:"node",version,protocol_version:1}`. It authenticates infrastructure
+only, creates no native thread and enrolls no Agent. Client/operator tokens do
+not pass this endpoint. `credentials issue` is a local Hub-host file operation;
+it adds an atomic per-node or client grant and writes raw token only to a private
+file. New HTTP/WS authentication reads updated grants without Hub restart.
+Existing authenticated connections retain their grant until disconnected.
+
+The private same-user Node socket additionally accepts `{op:"health"}` and
+returns version, node ID, Hub connectivity and enrolled/active **counts**. It
+never includes native histories, tokens or private unjoined thread identities.
+This is an operator/readiness path, not an MCP model tool or enrollment bypass.

@@ -1,0 +1,28 @@
+{
+  "name": "@codex-mesh-local/cli",
+  "version": "0.2.0",
+  "description": "Session-native Mesh Hub, ordinary Codex MCP/Skill and Agent management",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "codex-mesh": "npm/bin/codex-mesh.mjs"
+  },
+  "engines": {
+    "node": ">=24.19.0"
+  },
+  "files": [
+    "npm/bin",
+    "npm/lib",
+    "skills/codex-mesh",
+    "platforms",
+    "release.json",
+    "README.md",
+    "LICENSE",
+    "docs/INSTALL.md"
+  ],
+  "scripts": {
+    "test": "node --test npm/test/*.test.mjs",
+    "pack:release": "node scripts/build-npm-package.mjs",
+    "prepack": "node scripts/require-staged-package.mjs"
+  }
+}
