@@ -69,6 +69,7 @@ struct Pending {
 struct Hub {
     db: Mutex<Connection>,
     credentials: Vec<Credential>,
+    credentials_file: Option<PathBuf>,
     nodes: RwLock<HashMap<String, NodeConnection>>,
     pending: Mutex<HashMap<String, Pending>>,
     events: broadcast::Sender<Value>,
@@ -175,6 +176,7 @@ impl Hub {
         Ok(Self {
             db: Mutex::new(db),
             credentials: credentials.credentials,
+            credentials_file: None,
             nodes: RwLock::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             events,
@@ -195,7 +197,19 @@ impl Hub {
         }
         let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
         // Compare all candidates and all bytes. Never log bearer values.
-        self.credentials
+        let reloaded;
+        let credentials = if let Some(path) = &self.credentials_file {
+            // New authentication reads atomic operator grants. Existing authenticated
+            // connections retain their grant; this is admission, not live revocation.
+            if path.is_symlink() || crate::node::validate_private_file(path).is_err() {
+                return None;
+            }
+            reloaded = serde_json::from_slice::<Credentials>(&std::fs::read(path).ok()?).ok()?;
+            &reloaded.credentials
+        } else {
+            &self.credentials
+        };
+        let credential = credentials
             .iter()
             .find(|c| {
                 c.token_sha256.len() == digest.len()
@@ -205,7 +219,22 @@ impl Hub {
                         .fold(0u8, |diff, (a, b)| diff | (a ^ b))
                         == 0
             })
-            .cloned()
+            .cloned()?;
+        if credential.role == "node" {
+            let id = credential.node_id.as_deref()?;
+            Uuid::parse_str(id).ok()?;
+            self.db
+                .lock()
+                .ok()?
+                .execute(
+                    "INSERT INTO nodes(node_id,name) VALUES(?1,?2) ON CONFLICT(node_id) DO NOTHING",
+                    params![id, credential.name],
+                )
+                .ok()?;
+        } else if credential.role != "client" {
+            return None;
+        }
+        Some(credential)
     }
 
     fn audit(&self, actor: &Actor, method: &str, success: bool) {
@@ -1628,6 +1657,13 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
     }
 }
 
+async fn node_check(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    match hub.authenticate(&headers) {
+        Some(grant) if grant.role == "node" => Json(json!({"node_id":grant.node_id,"role":"node","version":env!("CARGO_PKG_VERSION"),"protocol_version":1})).into_response(),
+        _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
 pub async fn run(bind: SocketAddr, db: PathBuf, credentials: PathBuf) -> Result<()> {
     if !bind.ip().is_loopback() {
         bail!(
@@ -1642,14 +1678,17 @@ pub async fn run(bind: SocketAddr, db: PathBuf, credentials: PathBuf) -> Result<
             bail!("credentials file must not be accessible to group/others (use chmod 600)");
         }
     }
-    let credentials: Credentials = serde_json::from_slice(&std::fs::read(credentials)?)?;
-    let hub = Arc::new(Hub::open(db, credentials)?);
+    let grants: Credentials = serde_json::from_slice(&std::fs::read(&credentials)?)?;
+    let mut hub = Hub::open(db, grants)?;
+    hub.credentials_file = Some(credentials);
+    let hub = Arc::new(hub);
     tokio::spawn(hub.clone().maintenance());
     let app = Router::new()
         .route(
             "/health",
             get(|| async { Json(json!({"service":"codex-mesh","protocol_version":1})) }),
         )
+        .route("/v1/node/check", get(node_check))
         .route("/v1/node", get(ws_node))
         .route("/v1/client", get(ws_client))
         .route("/v1/rpc", post(rpc))
@@ -1697,6 +1736,48 @@ mod tests {
             controller: None,
         };
         (Hub::open(":memory:".into(), credentials).unwrap(), a, b)
+    }
+    #[tokio::test]
+    async fn live_node_admission_reads_new_grants_without_sessions_or_restart() {
+        let (mut hub, _, _) = fixture();
+        let root = std::env::temp_dir().join(format!("mesh-admission-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let grants = root.join("credentials.json");
+        std::fs::write(&grants, r#"{"credentials":[]}"#).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&grants, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        hub.credentials_file = Some(grants.clone());
+        let id = Uuid::new_v4().to_string();
+        let token = "live-admission-test-token-with-more-than-32-bytes";
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        assert!(hub.authenticate(&headers).is_none());
+        std::fs::write(&grants,json!({"credentials":[{"name":"new-node","role":"node","node_id":id,"token_sha256":format!("{:x}",Sha256::digest(token))}]}).to_string()).unwrap();
+        let hub = Arc::new(hub);
+        let response = node_check(State(hub.clone()), headers).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(hub.agents_value().unwrap().is_empty());
+        assert!(
+            hub.nodes_value()
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["node_id"] == id)
+        );
+        std::fs::write(&grants, "invalid partial document").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        assert!(hub.authenticate(&headers).is_none());
+        std::fs::remove_dir_all(root).unwrap();
     }
     fn join(hub: &Hub, actor: &Actor) -> String {
         let id = Uuid::new_v4().to_string();
@@ -1768,6 +1849,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let app = Router::new()
+            .route("/v1/node/check", get(node_check))
             .route("/v1/node", get(ws_node))
             .with_state(hub);
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

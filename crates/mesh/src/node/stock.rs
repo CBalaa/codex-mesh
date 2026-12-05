@@ -73,6 +73,12 @@ impl Node {
                             "local request too large or incomplete"
                         );
                         let request: Value = serde_json::from_str(&line)?;
+                        if request["op"] == "health" {
+                            let joined = node.agents()?;
+                            let busy = node.busy.lock().await;
+                            let active = joined.iter().filter(|a| a["session_id"].as_str().is_some_and(|id| busy.contains(id))).count();
+                            return Ok(json!({"version":env!("CARGO_PKG_VERSION"),"node_id":node.config.node_id,"hub_connected":node.peer.read().await.is_some(),"enrolled_count":joined.len(),"active_count":active}));
+                        }
                         let id = request["thread_id"]
                             .as_str()
                             .context("native thread ID required")?;

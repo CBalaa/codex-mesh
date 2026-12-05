@@ -2,6 +2,7 @@ mod appserver;
 mod artifacts;
 mod bridge;
 mod capabilities;
+mod credentials;
 mod hub;
 mod management;
 mod mcp;
@@ -23,6 +24,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Issue a private per-node or management credential (run on the Hub host).
+    Credentials {
+        #[command(subcommand)]
+        command: credentials::Command,
+    },
     /// Show all explicitly enrolled Agents across the cluster, without starting Codex.
     Agents {
         #[arg(long)]
@@ -109,6 +115,7 @@ async fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
     match Cli::parse().command {
+        Command::Credentials { command } => credentials::run(command),
         Command::Agents {
             hub,
             token_file,
