@@ -1,0 +1,19 @@
+# Replace both example values before installation. Keep the Hub on loopback.
+# Caddy manages certificates and redirects HTTP to HTTPS for this hostname.
+{
+	email admin@example.com
+}
+
+mesh.example.com {
+	# No access-log directive: bearer credentials must never be logged.
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		-X-Powered-By
+	}
+
+	# Preserve /v1/... paths, Authorization and WebSocket upgrades. Do not strip
+	# paths, add bearer tokens, enable wildcard CORS or publish Hub port 9010.
+	reverse_proxy 127.0.0.1:9010
+}

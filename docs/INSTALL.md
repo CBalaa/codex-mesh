@@ -1,12 +1,13 @@
 # npm installation and ordinary Codex setup
 
-Release version: **0.2.0** (npm, Rust binary and Skill metadata).
+Source release version: **0.3.0** (npm, Rust binary and Skill metadata).
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-Version 0.2.0 is published and publicly visible; registry global installation and
-npx version execution have been verified. The unrelated unscoped `codex-mesh` package
+Version 0.2.0 is published and its registry global/npx installation was verified.
+Source version 0.3.0 adds the Hub dashboard and is not yet published; use its
+matching local tarball with a 0.3.0 Hub. The unrelated unscoped `codex-mesh` package
 is not this implementation.
 
 ## Supported runtime
@@ -19,7 +20,7 @@ libgcc); consumers need no Rust/compiler/source tree. Ordinary Codex daemon
 0.173.x/0.174.x is the checked compatibility range; 0.174.0 is the real npm
 acceptance target. The daemon must already be running and normally authenticated.
 
-Install the published release:
+Install the published 0.2.0 release only when connecting to a matching 0.2.0 Hub:
 
 ```sh
 npm install -g @balababa/codex-mesh@0.2.0
@@ -27,10 +28,10 @@ codex-mesh setup
 codex-mesh doctor
 ```
 
-For offline/local distribution, use the tested artifact instead:
+For the 0.3.0 Hub/dashboard build, use the matching local artifact:
 
 ```sh
-npm install -g /absolute/path/balababa-codex-mesh-0.2.0.tgz
+npm install -g /absolute/path/balababa-codex-mesh-0.3.0.tgz
 codex-mesh setup
 codex-mesh doctor
 ```
@@ -129,7 +130,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.2.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.3.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 
@@ -191,3 +192,10 @@ Artifacts appear under ignored `artifacts/npm/`. The pack script verifies Rust,
 npm, binary and Skill versions and writes the binary SHA-256 manifest. It never
 publishes. Tests install this tarball into an isolated npm global prefix and use
 npx against the same local artifact. See the repository docs/TEST_REPORT.md for measured scope.
+
+## Public domain and web management
+
+0.3.0 serves its read-only dashboard at the Hub root. Use a management/client
+credential, separate from per-node setup credentials. For verified HTTPS domain
+access, Caddy reverse proxy, external checks and current privilege prerequisites,
+see [PUBLIC_HUB.md](PUBLIC_HUB.md). HTTP remains loopback-only.

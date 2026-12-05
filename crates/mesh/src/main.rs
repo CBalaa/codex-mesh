@@ -8,6 +8,7 @@ mod management;
 mod mcp;
 mod native_thread;
 mod node;
+mod web;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};

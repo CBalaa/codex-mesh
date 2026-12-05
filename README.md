@@ -31,15 +31,15 @@ see [artifact exports](docs/ARTIFACTS.md).
 
 ## npm 安装与普通用户接入
 
-同一个 **0.2.0** 包包含 Rust Hub/Node/MCP/管理命令、启动器和 Skill。
-普通用户不需要 Rust、源码仓库或本地编译。目前已打包平台为 Linux x86_64、
-glibc >=2.35，Node.js >=24.19.0；其他平台会明确报错。
+当前源码版本为 **0.3.0**，新增 Hub 网页管理界面。Rust Hub/Node/MCP/管理命令、
+启动器和 Skill 使用同一版本。普通用户不需要 Rust、源码仓库或本地编译。
+支持 Linux x86_64、glibc >=2.35，Node.js >=24.19.0。
 
-npm 包名为 **`@balababa/codex-mesh`**，使用维护者个人 scope。
-**0.2.0 已发布到 npm**，可直接安装：
+包名为 **`@balababa/codex-mesh`**。npm 已发布版本为 **0.2.0**；当前 0.3.0
+尚未发布。连接 0.3.0 Hub 时需使用匹配的 0.3.0 本地产物：
 
 ```sh
-npm install -g @balababa/codex-mesh@0.2.0
+npm install -g /absolute/path/balababa-codex-mesh-0.3.0.tgz
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -54,7 +54,7 @@ codex
 同一个本地 tarball 可用于 npx 按需启动 MCP：
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.2.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.3.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh/mcp.sock
 ```
 
@@ -140,3 +140,11 @@ $codex-mesh 加入 Mesh，列出在线机器和 Agent。
 
 See [ordinary Codex setup and delivery semantics](docs/STOCK_CODEX.md).
 Building alone does not install the Skill, register MCP or switch a deployment.
+
+## 域名和网页管理
+
+0.3.0 Hub 内置网页版只读集群概览，入口为 `/`。网页使用独立管理凭据，
+列出所有明确登记的 Agent 和节点，不启动推理、不读取私有会话历史。
+凭据仅保留在页面内存中；支持搜索、分页和刷新。Hub 仍监听回环地址，
+公网域名由 HTTPS 反向代理承接。配置模板与验收步骤见
+[PUBLIC_HUB.md](docs/PUBLIC_HUB.md)。真实域名、TLS 和公网连通性需分别验证。

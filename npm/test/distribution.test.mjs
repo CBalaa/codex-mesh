@@ -25,7 +25,7 @@ test('management configuration stays separate and explicit overrides win',()=>{
 });
 test('package has no install hook/dependencies that compile or fetch binaries',()=>{
   const p=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url)));
-  assert.equal(p.version,'0.2.0');assert.equal(p.scripts.install,undefined);assert.equal(p.scripts.postinstall,undefined);assert.equal(p.dependencies,undefined);
+  assert.equal(p.version,'0.3.0');assert.equal(p.scripts.install,undefined);assert.equal(p.scripts.postinstall,undefined);assert.equal(p.dependencies,undefined);
 });
 
 test('doctor authenticates directly even when Node environment proxies are enabled',async()=>{
@@ -38,9 +38,9 @@ test('doctor authenticates directly even when Node environment proxies are enabl
   await Promise.all([new Promise(r=>hub.listen(0,'127.0.0.1',r)),new Promise(r=>proxy.listen(0,'127.0.0.1',r))]);
   try {
     const tokenFile=path.join(dir,'admin.token');fs.writeFileSync(tokenFile,token,{mode:0o600});
-    fs.writeFileSync(path.join(dir,'management.json'),JSON.stringify({version:'0.2.0',hub:`http://127.0.0.1:${hub.address().port}`,tokenFile}),{mode:0o600});
+    fs.writeFileSync(path.join(dir,'management.json'),JSON.stringify({version:'0.3.0',hub:`http://127.0.0.1:${hub.address().port}`,tokenFile}),{mode:0o600});
     const proxyUrl=`http://127.0.0.1:${proxy.address().port}`;
-    const source=`import {main} from ${JSON.stringify(new URL('../lib/onboarding.mjs',import.meta.url).href)}; await main(['doctor','--json'],{version:'0.2.0'});`;
+    const source=`import {main} from ${JSON.stringify(new URL('../lib/onboarding.mjs',import.meta.url).href)}; await main(['doctor','--json'],{version:'0.3.0'});`;
     const child=spawn(process.execPath,['--input-type=module','-e',source],{env:{...process.env,CODEX_MESH_HOME:dir,NODE_USE_ENV_PROXY:'1',HTTP_PROXY:proxyUrl,http_proxy:proxyUrl,HTTPS_PROXY:proxyUrl,https_proxy:proxyUrl,NO_PROXY:'',no_proxy:''},stdio:['ignore','pipe','pipe']});
     let output='';child.stdout.on('data',b=>{output+=b;});
     const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('exit',resolve);});

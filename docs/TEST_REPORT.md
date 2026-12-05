@@ -940,3 +940,44 @@ resolved the existing PATH 0.1.0 command (same package already present as the
 working project); it was not accepted as registry verification. Independent-dir
 retry passed. Existing daily binaries/configuration were not replaced. README
 and installation instructions now show the published registry command.
+
+## 2026-12-05 — Hub web UI 0.3.0 and deployed ali checks
+
+- cargo fmt --all --check: passed.
+- cargo clippy --workspace --all-targets --locked -- -D warnings: passed.
+- cargo test --workspace --locked: 45 passed, 1 conditionally ignored.
+- npm test: 5 passed, including actual shipped dashboard script pagination 0/500
+  over 501 synthetic metadata rows, hostile-text rendering and credential clearing.
+- cargo build --release --locked: passed; deployed binary SHA256
+  `83ff1768379f66447f45e933613a94d89c649ee0bca9adf13caea69714179eda`.
+- Actual npm pack, isolated global install and independent-directory npx local
+  artifact execution: passed, version 0.3.0. Tarball 5,678,930 bytes, SHA256
+  `68affee7a42b54cd16c1e9274e1419ba193dd418df5402fbc07fcbbd17592687`.
+- `caddy validate --config deploy/public/Caddyfile.example --adapter caddyfile`:
+  valid configuration, on the local development host only.
+
+Actual ali managed service upgraded with preflight joined-task-state check and
+private rollback backup (unit + SQLite). Health reports 0.3.0; root serves the
+embedded dashboard with CSP/frame/no-store headers. Joined rows before/after:
+11/11. Existing three Nodes are online after reconnect. No model inference,
+private-history read, new session enrollment or user Codex restart was involved.
+
+Actual headless Chromium against ali via SSH-forwarded loopback: 11/11 checks
+passed. Assets/security headers, unauthenticated RPC rejection, bad-token error,
+valid management login, input clearing, empty browser storage/cookies, metadata-only
+RPC methods, no page JS errors, 390px layout and disconnect clearing. Rendered
+11 Agents and 3 Nodes from the existing real Hub. Evidence is ignored runtime:
+.mesh/hub-030-deployment.json, .mesh/hub-030-browser.json,
+.mesh/hub-dashboard-030.png and .mesh/npm-web-030-smoke.json.
+Reproduction: set CODEX_MESH_PLAYWRIGHT_MODULE to an installed Playwright module,
+then run `node scripts/probe-hub-web.mjs <trusted-origin> <private-manager-token>`.
+The script never prints credentials or performs enrollment/inference.
+
+Gaps: hostname/DNS not yet supplied, ali account lacks passwordless sudo for a
+system reverse proxy/privileged ports, no live public TLS or domain WebSocket
+acceptance, no 0.3.0 npm publication, no new native-model message roundtrip under
+0.3.0. Existing cross-node connectivity and real read-only metadata were checked;
+the earlier 0.2.0 model acceptance is not relabelled as a new-version run. Public
+npm remains 0.2.0 and setup enforces an exact Hub/package version match: use the
+local 0.3.0 artifact pending a deliberate release. Do not point stock 0.2.0 setup
+at the upgraded Hub and claim compatible onboarding.

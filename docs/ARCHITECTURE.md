@@ -88,3 +88,15 @@ Setup validates the selected Node credential before service changes. Management
 credentials live in a separate saved configuration, used only by operator tools.
 Changed setup stops a managed Node only when its enrolled/active counts are zero;
 unchanged setup retains the process. No npm install hook restarts anything.
+
+## Read-only Hub dashboard (0.3.0)
+
+Hub embeds HTML/CSS/JavaScript at `/`, `/dashboard.css`, `/dashboard.js`. Public
+assets contain no metadata or credentials. The browser calls only same-origin
+management RPC `mesh.list_agents` and `mesh.list_nodes`, using client bearer auth;
+node credentials are rejected by HTTP RPC. Agent pagination uses batches of 500
+and native Thread ID deduplication. Credentials remain in page memory; disconnect
+clears rows/state and ignores late responses. CSP, no-store, frame denial and
+textContent rendering constrain browser exposure. There is no browser enrollment,
+message mutation, model scheduling or private history API. A verified HTTPS proxy
+must front the still-loopback-only Hub for public domain use.

@@ -525,3 +525,31 @@ resolved the existing PATH 0.1.0 command (same package already present as the
 working project); it was not accepted as registry verification. Independent-dir
 retry passed. Existing daily binaries/configuration were not replaced. README
 and installation instructions now show the published registry command.
+
+## 2026-12-05 — Hub web dashboard and ali upgrade (0.3.0)
+
+Implemented a same-origin read-only Chinese dashboard in the existing Rust Hub.
+Static assets are embedded; it uses client-authenticated metadata RPC only, all
+Agent pages, textContent rendering, CSP/no-store, memory-only credential handling,
+search, refresh and responsive layout. Native identity/enrollment/inference rules
+are unchanged. Source Rust/npm/Skill version is 0.3.0; published npm remains
+0.2.0. The matching 0.3.0 local tarball was packed/global-installed/npx checked.
+
+Upgraded only the project-owned ali Hub service on 127.0.0.1:9010 from 0.1.0 to
+0.3.0, retaining database, credentials and all 11 joined records. All enrolled
+states were idle/inactive before maintenance. Saved unit and consistent SQLite
+backup under private hub/upgrade-030-1796456004; old binary is retained. Existing
+three Nodes reconnected online; no user Codex daemon or unrelated service restart.
+Stable deployed executable SHA256:
+83ff1768379f66447f45e933613a94d89c649ee0bca9adf13caea69714179eda.
+
+Real Chromium acceptance over the authenticated SSH tunnel passed all 11 checks
+and rendered 11 Agents/3 Nodes. Added repeatable scripts/probe-hub-web.mjs and
+Caddy domain template/PUBLIC_HUB.md. Full fmt/Clippy/tests passed; see TEST_REPORT.
+
+Public-domain deployment remains incomplete: actual domain is not supplied in
+available context/configuration; ali chh has no passwordless sudo and no existing
+Nginx/Caddy/certificate configuration was found. No public listener or certificate
+was invented. Need actual hostname/DNS plus an authorized way to configure 80/443.
+Caddy config validates locally; real external trusted TLS/WS remains unverified.
+No 0.3.0 npm publication or Git push occurred.

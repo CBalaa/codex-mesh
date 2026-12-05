@@ -1684,9 +1684,10 @@ pub async fn run(bind: SocketAddr, db: PathBuf, credentials: PathBuf) -> Result<
     let hub = Arc::new(hub);
     tokio::spawn(hub.clone().maintenance());
     let app = Router::new()
+        .merge(crate::web::router())
         .route(
             "/health",
-            get(|| async { Json(json!({"service":"codex-mesh","protocol_version":1})) }),
+            get(|| async { Json(json!({"service":"codex-mesh","protocol_version":1,"version":env!("CARGO_PKG_VERSION")})) }),
         )
         .route("/v1/node/check", get(node_check))
         .route("/v1/node", get(ws_node))
