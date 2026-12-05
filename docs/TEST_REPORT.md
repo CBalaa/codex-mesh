@@ -1000,3 +1000,14 @@ Updated unreleased archive `artifacts/npm/balababa-codex-mesh-0.3.0.tgz`:
 Evidence: ignored `.mesh/npm-daemon-optout-smoke.json`. Earlier 0.3.0 archive
 hashes refer to their historical contents. No Hub or user daemon service changes,
 no npm publication. Full setup against an actual 0.172 daemon is still pending.
+
+## 2026-12-05 — 0.3.0 publication accepted
+
+Operator explicitly authorized publication including the saved daemon-version
+opt-out. Browser publication authorization completed; npm publish exited 0 with
+`+ @balababa/codex-mesh@0.3.0`, noting registry processing may take a few minutes.
+Published archive SHA1 `c89779db779460739d3f7f6807a629190b365ebf` matches the
+previously tested archive SHA256
+`760cd2afbb7d37d07f5722d2b6006511d5bf8b3a94ec0e007a1fb8b86286a02f`.
+Immediate metadata lookup returned no matching version; public visibility and
+registry installation are being checked separately. No Git push occurred.

@@ -569,3 +569,14 @@ and saved-policy restore. All 8 npm tests pass; full fmt/Clippy/Rust pass (45+1
 conditional ignore). Repacked unreleased 0.3.0 and verified global/npx help and
 conflicting-flag rejection. Not a full 0.172 model/wake compatibility acceptance;
 that daemon version remains unverified. No npm publish or remote changes.
+
+## 2026-12-05 — 0.3.0 publication accepted
+
+Operator explicitly authorized publication including the saved daemon-version
+opt-out. Browser publication authorization completed; npm publish exited 0 with
+`+ @balababa/codex-mesh@0.3.0`, noting registry processing may take a few minutes.
+Published archive SHA1 `c89779db779460739d3f7f6807a629190b365ebf` matches the
+previously tested archive SHA256
+`760cd2afbb7d37d07f5722d2b6006511d5bf8b3a94ec0e007a1fb8b86286a02f`.
+Immediate metadata lookup returned no matching version; public visibility and
+registry installation are being checked separately. No Git push occurred.
