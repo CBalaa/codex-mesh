@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Destructive checks only for the isolated fixture created by probe-web-management.py.
+import fs from 'node:fs';
+import {parseArgs} from 'node:util';
+import {createRequire} from 'node:module';
+const {values}=parseArgs({options:{url:{type:'string'},'token-file':{type:'string'},fixture:{type:'string'},evidence:{type:'string'}}});
+if(!values.url||!values['token-file']||!values.fixture||!values.evidence)throw new Error('Use --url --token-file --fixture --evidence');
+if(fs.existsSync(values.evidence))throw new Error('Refusing to overwrite evidence');
+const origin=new URL(values.url);
+if(origin.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(origin.hostname))throw new Error('Destructive web acceptance requires isolated loopback HTTP');
+const fixture=JSON.parse(fs.readFileSync(values.fixture,'utf8'));
+if(fixture.isolated!==true)throw new Error('Refusing destructive checks without an isolated fixture');
+const stat=fs.lstatSync(values['token-file']);
+if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||(stat.mode&0o077))throw new Error('Token file must be private and owned');
+const token=fs.readFileSync(values['token-file'],'utf8').trim();
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.CODEX_MESH_PLAYWRIGHT_MODULE||'playwright');
+const browser=await chromium.launch({headless:true});
+const result={kind:'real Chromium against isolated Rust Hub; synthetic Node metadata only',checks:{},passed:false};
+try {
+  const context=await browser.newContext(),page=await context.newPage(),errors=[],outgoing=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',request=>outgoing.push({url:request.url(),body:request.postData()||''}));
+  let response=await page.goto(origin.href);
+  result.checks.assets=response.ok();
+  await page.locator('#token').fill(token);await page.locator('#connect').click();
+  await page.locator('#dashboard').waitFor({state:'visible'});
+  result.checks.friendlySetupName=(await page.locator('.node-identity').textContent()).includes(fixture.node_name)&&!(await page.locator('.node-identity').textContent()).includes('browser-');
+  result.checks.nodeContainsBothAgents=await page.locator('.node-group').count()===1&&await page.locator('.node-group tbody tr').count()===2;
+  const cookies=await context.cookies(),session=cookies.find(cookie=>cookie.name==='codex_mesh_session');
+  result.checks.httpOnlyStrictCookie=!!session?.httpOnly&&session.sameSite==='Strict'&&!session.value.includes(token);
+  result.checks.noBrowserTokenStorage=await page.evaluate(()=>localStorage.length===0&&sessionStorage.length===0&&document.cookie==='');
+  await page.reload();await page.locator('#dashboard').waitFor({state:'visible'});
+  result.checks.reloadWithoutToken=await page.locator('#agent-count').textContent()==='2'&&await page.locator('#token').inputValue()==='';
+  await page.getByRole('button',{name:'收起',exact:true}).click();
+  result.checks.collapseHidesAgents=await page.locator('.node-agents').count()===0;
+  await page.getByRole('button',{name:'展开',exact:true}).click();
+  result.checks.expandRestoresAgents=await page.locator('.node-group tbody tr').count()===2;
+  const activation=await context.newPage();activation.on('pageerror',error=>errors.push(error.message));
+  await activation.goto(fixture.activation_url);await activation.locator('#request-panel').waitFor({state:'visible'});
+  await activation.locator('#manager-session').waitFor({state:'visible'});
+  result.checks.activationReusesCookie=await activation.locator('#token-field').isHidden()&&await activation.locator('#node-name').textContent()===fixture.activation_name;
+  await activation.locator('#confirm-code').check();await activation.locator('#approve').click();
+  await activation.waitForFunction(()=>document.querySelector('#status').dataset.state==='approved');
+  result.checks.activationApprovedWithoutSecondToken=true;await activation.close();
+  await page.setViewportSize({width:390,height:844});
+  result.checks.mobileLayout=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+  await page.setViewportSize({width:1280,height:900});
+  const target=page.locator('.node-group tbody tr').filter({hasText:fixture.agent_name});
+  page.once('dialog',dialog=>dialog.accept());await target.getByRole('button',{name:'删除',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#agent-count').textContent==='1');
+  result.checks.agentDeletedFromHub=await page.locator('.node-group tbody tr').count()===1;
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'删除节点',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#node-count').textContent==='0');
+  result.checks.nodeDeletedFromHub=await page.locator('.node-group').count()===0&&await page.locator('#nodes-empty').isVisible();
+  result.checks.noTokenInUrlOrBody=outgoing.every(request=>!request.url.includes(token)&&!request.body.includes(token));
+  result.checks.noPageErrors=errors.length===0;
+  await page.locator('#disconnect').click();await page.locator('#login-panel').waitFor({state:'visible'});
+  result.checks.logoutClearsSession=(await context.cookies()).every(cookie=>cookie.name!=='codex_mesh_session');
+  result.passed=Object.values(result.checks).every(Boolean);
+} catch(error) {result.error=error.message;}
+finally {await browser.close();fs.writeFileSync(values.evidence,JSON.stringify(result,null,2)+'\n',{mode:0o600,flag:'wx'});}
+console.log(JSON.stringify(result));
+if(!result.passed)process.exitCode=1;

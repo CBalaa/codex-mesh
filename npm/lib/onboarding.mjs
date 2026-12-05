@@ -170,14 +170,18 @@ async function setup(o,context) {
   try {
     const file=path.join(root,'installation.json');const old=fs.existsSync(file)?json(file):null;
     const managerFile=path.join(root,'management.json');const managerSaved=fs.existsSync(managerFile)?json(managerFile):null;
+    const pending=o.nonInteractive||o.manager?null:pendingEnrollment(root);
+    if(pending&&o.nodeName&&o.nodeName!==pending.node_name)throw new Error(`Saved browser authorization uses node name "${pending.node_name}"; resume it with that name or explicitly use --node-token-file`);
     if(!o.nonInteractive && !process.stdin.isTTY)throw new Error('No interactive terminal; use setup --non-interactive with explicit options');
     if(!o.nonInteractive) {
       const rl=createInterface({input:process.stdin,output:process.stdout});
       try{
         o.hub=o.hub||await rl.question(`Hub URL [${old?.hub||'http://127.0.0.1:19010'}]: `)||old?.hub||'http://127.0.0.1:19010';
         if(o.manager)o.adminTokenFile=o.adminTokenFile||await rl.question('Management token FILE path (not the token): ');
+        else if(!o.nodeName){const defaultName=pending?.node_name||old?.nodeName||os.hostname();o.nodeName=await rl.question(`Node display name [${defaultName}]: `)||defaultName;}
       }finally{rl.close();}
     }
+    if(!o.manager&&(o.nodeName!==undefined)&&(typeof o.nodeName!=='string'||!o.nodeName.length||o.nodeName.length>128||/[\p{Cc}]/u.test(o.nodeName)))throw new Error('Node display name must be 1-128 characters without control characters');
     const hub=hubUrl(o.hub||old?.hub||managerSaved?.hub||'');
     if(o.manager) {
       if(!o.adminTokenFile && !managerSaved?.tokenFile)throw new Error('Manager setup requires --admin-token-file');
@@ -270,7 +274,7 @@ export function savedAgentArgs(args) {
 }
 export async function main(args,context) {
   const [action,...rest]=args;const o=options(rest);
-  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL [--node-token-file FILE] [--node-id UUID] [--allow-dir DIR...]\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE]\n      [--skip-daemon-version-check | --check-daemon-version]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nFirst interactive setup prints a browser authorization link; use your existing authorized management token in the browser.\nScripted setup requires a saved credential or --node-token-file FILE; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nAllowed directories default to your home directory on first setup; saved directories and explicit --allow-dir take precedence.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nDaemon version policy is saved; skip only bypasses version gating, never socket security or runtime checks.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; no install hooks restart services.`);return;}
+  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL [--node-token-file FILE] [--node-id UUID] [--allow-dir DIR...]\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE]\n      [--skip-daemon-version-check | --check-daemon-version]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nFirst interactive setup asks for a node display name (default: hostname), then prints a browser authorization link; use your existing authorized management token in the browser.\nScripted setup requires a saved credential or --node-token-file FILE; --node-name defaults to the hostname; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nAllowed directories default to your home directory on first setup; saved directories and explicit --allow-dir take precedence.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nDaemon version policy is saved; skip only bypasses version gating, never socket security or runtime checks.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; no install hooks restart services.`);return;}
   if(action==='setup')return setup(o,context);
   const root=home();const file=path.join(root,'installation.json');let checks;
   if(fs.existsSync(file)){try{checks=await inspect(json(file),context);}catch{checks=[{name:'configuration',ok:false,fix:'Saved installation configuration is incomplete/invalid; rerun setup with explicit options after preserving its private runtime state.'}];}}

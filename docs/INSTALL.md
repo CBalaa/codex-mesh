@@ -73,8 +73,10 @@ For automation, the existing `credentials issue --role node` and
 `setup --node-token-file /private/node.token` remain supported. Transfer that
 file only to its intended machine through an authenticated private channel.
 Do not pass secret Token values as arguments. Hub remains infrastructure and
-never schedules inference. Existing authenticated connections retain their
-grant: immediate live revocation is not implemented.
+never schedules inference. Manually removing a grant blocks new authentication,
+but an already authenticated connection retains its grant until disconnected.
+The dashboard's **delete Node** action additionally closes that connection and
+provides immediate revocation.
 
 Keep Hub on loopback and provide an authenticated SSH tunnel:
 
@@ -88,8 +90,9 @@ existing secure tunnel/service to survive your desired session lifecycle.
 
 ## Node setup
 
-First-time interactive `codex-mesh setup` asks for the Hub URL, then prints a
-short-lived authorization URL and confirmation code. Open it on any device,
+First-time interactive `codex-mesh setup` asks for the Hub URL and a node display
+name (blank uses the machine hostname), then prints a short-lived authorization
+URL and confirmation code. Open it on any device,
 verify the self-reported machine name/hostname and matching code, enter the
 existing authorized management Token, and approve. The CLI automatically saves
 its independent Node Token and resumes configuration. The management Token is
@@ -225,8 +228,12 @@ npx against the same local artifact. See the repository docs/TEST_REPORT.md for 
 
 ## Public domain and web management
 
-The Hub serves its read-only dashboard at the Hub root. Use a management/client
-credential, separate from per-node setup credentials. For verified HTTPS domain
+The Hub serves its management dashboard at the Hub root. Use a management/client
+credential, separate from per-node setup credentials. A successful login sets a
+seven-day HttpOnly session cookie; the original Token is not persisted by the
+browser. Agents are grouped under Nodes, with expand/collapse and confirmed
+Agent/Node removal. Agent removal requires an online Node; Node removal revokes
+its credential and Hub records. Neither removes native Codex history. For verified HTTPS domain
 access, Caddy reverse proxy, external checks and current privilege prerequisites,
 see [PUBLIC_HUB.md](PUBLIC_HUB.md). HTTP remains loopback-only.
 

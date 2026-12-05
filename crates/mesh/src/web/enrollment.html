@@ -19,15 +19,16 @@
       <p class="hint">机器信息由申请端提供。请只批准你本人正在终端执行的 setup，并逐字核对确认码；不要仅根据名称批准。</p>
     </section>
     <section class="panel" id="authorize-panel" hidden>
-      <h2>使用管理 Token 授权</h2>
-      <p>使用 manager.token 中的管理凭据；该凭据须由 Hub 管理员显式开启节点接入授权权限。</p>
+      <h2>使用管理会话授权</h2>
+      <p>使用 manager.token 中的管理凭据；该凭据须由 Hub 管理员显式开启节点接入授权权限。已登录的管理会话可直接复用。</p>
       <form id="authorize-form">
-        <label for="token">管理 Token</label>
-        <input id="token" name="mesh-authorization" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴管理 token" required minlength="32" maxlength="256">
+        <div id="token-field"><label for="token">管理 Token</label>
+        <input id="token" name="mesh-authorization" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴管理 token" required minlength="32" maxlength="256"></div>
+        <p id="manager-session" class="hint" hidden>已恢复此 Hub 的管理会话，无需再次输入 Token。</p>
         <label class="check confirmation"><input id="confirm-code" type="checkbox">我已确认此页面的确认码与目标机器终端中的一致。</label>
         <div class="row"><button id="approve" type="submit" disabled>批准接入</button><button id="deny" type="button" class="secondary">拒绝申请</button></div>
       </form>
-      <p class="hint">管理 Token 只用于本次授权，不保存到浏览器，也不会交给接入的机器。每台机器自动使用独立节点凭据；此操作不会登记任何 Codex 会话或启动模型。</p>
+      <p class="hint">验证 Token 后，Hub 只保存不透明的临时管理会话并设置 HttpOnly Cookie，原始 Token 不写入浏览器存储，也不会交给接入的机器。每台机器自动使用独立节点凭据；此操作不会登记任何 Codex 会话或启动模型。</p>
     </section>
     <noscript><p>此授权页面需要 JavaScript。也可在终端使用预先签发的节点 Token 文件完成 setup。</p></noscript>
   </main>

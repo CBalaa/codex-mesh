@@ -1069,3 +1069,48 @@ reported package SHA1 `90e00d9f48bfd9569245ed2f26378f3c592f232f` and dist-tag
 `codex-mesh 0.4.0`. Existing full browser/model E2E evidence remains the final
 published tarball SHA-256 recorded in the preceding section. The public Hub was
 not upgraded; remote deployment remains operator-run.
+
+## 2026-12-05 — web sessions, setup names and real management deletion
+
+Source-only validation on the current 0.4.0 workspace. The release executable
+used for the final isolated acceptance has SHA-256
+`c622a7c73096d7650e5b087b5b77aa31c70be56d9b4f4186f904b3c35fda6423`.
+
+- `cargo fmt --all --check`: passed.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`: passed.
+- `cargo test --workspace --locked`: **53 passed, 1 conditionally ignored**.
+- `npm test`: **21/21 passed**, including 501-row pagination, reload session
+  restoration, node/Agent containment and deletion RPCs.
+- `cargo build --release --locked`: passed.
+- JavaScript syntax, Python compilation and `git diff --check`: passed.
+- `python3 scripts/check-native-patches.py`: all eight patches replayed and all
+  70 touched upstream files matched the pinned checkout.
+
+Final real acceptance evidence: `.mesh/web-management-040-third.json`.
+`scripts/probe-web-management.py` started an isolated actual Rust Hub and a fake
+WebSocket transport Node, then drove real Chromium through
+`scripts/probe-web-management-browser.mjs`. **11 orchestration checks and all 16
+Chromium subchecks passed**. Two actual PTY setup runs verified blank input saves
+the machine hostname and custom input saves the requested name. The credential
+label was deliberately `browser-fixture`; hello's setup name replaced it in the
+rendered UI.
+
+Chromium verified HttpOnly/Strict opaque cookies without Token/localStorage,
+reload without re-entry, activation approval using the existing dashboard session,
+node/Agent containment, collapse/expand, 390px layout, confirmed Agent and Node
+deletion, no page errors and logout cookie cleanup. The owning Node received the
+exact `node.leave` request. After Node deletion its WebSocket closed, its original
+Token received HTTP 401, its credential JSON entry was absent, SQLite Node/Agent
+counts were zero and the manager credential remained usable.
+
+The first harness attempt (`.mesh/web-management-040.json`) failed before any
+Node connection/deletion because websockets 15 defaulted to the ambient proxy.
+The script now uses `proxy=None` for its direct loopback transport. The subsequent
+browser/deletion run passed (`.mesh/web-management-040-second.json`); the final
+run added the two PTY setup checks and passed as reported above.
+
+Scope limits: synthetic transport Agents, no Codex daemon/model/native history
+and no production Hub were used. PTY setup intentionally stopped at pending
+approval before service installation. Seven-day web sessions are Hub-memory-only
+and do not survive Hub restart. No remote deployment, npm publication or Git push
+was performed.

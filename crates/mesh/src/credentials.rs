@@ -246,6 +246,21 @@ fn write_document(credentials: &Path, data: &Value) -> Result<()> {
     result
 }
 
+pub(crate) fn revoke_node(credentials: &Path, node_id: &str) -> Result<bool> {
+    let _lock = credential_lock(credentials)?;
+    let mut data = read_document(credentials)?;
+    let entries = data["credentials"]
+        .as_array_mut()
+        .context("invalid credentials document")?;
+    let before = entries.len();
+    entries.retain(|entry| !(entry["role"] == "node" && entry["node_id"] == node_id));
+    if entries.len() == before {
+        return Ok(false);
+    }
+    write_document(credentials, &data)?;
+    Ok(true)
+}
+
 pub(crate) fn provision_node_hash(
     credentials: &Path,
     name: &str,

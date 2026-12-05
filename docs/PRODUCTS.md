@@ -40,7 +40,7 @@ codex-mesh hub --bind 127.0.0.1:9010 \
 
 每台机器分配独立的节点 token，管理工具使用独立的 client token。原始 token
 仅保存在相应客户端的私有文件中。`credentials issue` 在 Hub 主机签发私有 token 文件并原子更新授权；
-新连接读取更新后的凭据文件，无需重启 Hub。既有连接不会即时撤权。
+新连接读取更新后的凭据文件，无需重启 Hub。手工删除授权不会主动断开既有连接；网页“删除节点”操作会同时撤销授权并断开连接。
 
 “公网服务器”指 Hub 的部署位置。目前验证的远程访问方式包括认证 SSH 隧道和已配置 HTTPS 反向代理；Hub 始终监听 loopback，不能直接以明文方式暴露到公网。客户端有直接 SSH
 连接时可使用：
@@ -50,12 +50,14 @@ ssh -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:19010:127.0.0.1:9010 your-hub-host
 ```
 
+网页管理入口 `/` 使用同一管理凭据建立 7 天 HttpOnly 会话。节点按所属关系包含各自 Agent，可展开查看或删除。删除 Agent 需要其 Node 在线，只改变 Mesh 成员状态；删除 Node 会删除该 Node 的服务端授权条目、断开连接并清理 Hub 元数据。原生 Codex 会话与历史始终保留。
+
 跨机器测试部署细节见 [DEPLOYMENT.md](DEPLOYMENT.md)。其中的脚本面向已授权
 测试机群；它不等同于任意主机的普通 Codex 安装器。当前域名的公网 TLS 由操作者配置；本次浏览器授权仅在隔离 Hub 上实测。
 
 ## 浏览器授权节点接入（0.4.0）
 
-对现有管理凭据显式执行 `credentials allow-node-enrollment --credentials PATH --name web-manager`，无需创建或轮换管理 Token。Hub 使用 `--public-url https://你的域名` 配置确认链接。普通机器首次交互 setup 打印链接和确认码；管理员在网页核对机器信息、确认码后，用同一个 manager.token 批准。Hub 仅保存客户端生成的节点 Token 哈希；CLI 私下保存独立 Token。全程不登记 Codex 会话。
+对现有管理凭据显式执行 `credentials allow-node-enrollment --credentials PATH --name web-manager`，无需创建或轮换管理 Token。Hub 使用 `--public-url https://你的域名` 配置确认链接。普通机器首次交互 setup 可输入节点显示名称（默认主机名），随后打印链接和确认码；管理员在网页核对机器信息、确认码后，用同一个 manager.token 批准。已登录网页管理会话可直接复用，不必再次输入 Token。Hub 仅保存客户端生成的节点 Token 哈希；CLI 私下保存独立 Token。全程不登记 Codex 会话。
 
 ## 2. 给普通 Codex 安装 MCP 和 Skill
 

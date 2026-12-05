@@ -44,8 +44,7 @@ codex-mesh doctor
 codex
 ```
 
-首次 setup 填写 Hub 地址后显示授权链接和确认码。在浏览器打开链接，核对机器信息，
-输入现有管理 Token 并批准，终端自动保存本机独立节点凭据、继续安装 Node、MCP 和 Skill。
+首次 setup 填写 Hub 地址后可设置节点显示名称（默认机器主机名），随后显示授权链接和确认码。在浏览器打开链接，核对机器信息，输入现有管理 Token 并批准，终端自动保存本机独立节点凭据、继续安装 Node、MCP 和 Skill。
 管理 Token 不会交给接入机器。Hub 管理员须先显式给管理凭据开启节点接入授权权限；
 已有节点凭据直接复用，脚本仍可使用 `--node-token-file`。
 
@@ -145,10 +144,12 @@ Building alone does not install the Skill, register MCP or switch a deployment.
 
 ## 域名和网页管理
 
-0.3.0 Hub 内置网页版只读集群概览，入口为 `/`。网页使用独立管理凭据，
-列出所有明确登记的 Agent 和节点，不启动推理、不读取私有会话历史。
-凭据仅保留在页面内存中；支持搜索、分页和刷新。Hub 仍监听回环地址，
-公网域名由 HTTPS 反向代理承接。配置模板与验收步骤见
+Hub 内置网页版集群管理入口为 `/`。网页使用独立管理凭据，登录后设置
+7 天 HttpOnly 会话 Cookie，刷新无需重新输入 Token；退出会注销会话。
+节点与 Agent 按所属关系分组，可展开、搜索和删除。删除 Agent 仅退出 Mesh；
+删除 Node 会撤销其服务端凭据并清理 Hub 记录，均不删除原生 Codex 历史。
+网页不启动推理、不读取私有会话历史。Hub 仍监听回环地址，公网域名由 HTTPS
+反向代理承接。配置模板与验收步骤见
 [PUBLIC_HUB.md](docs/PUBLIC_HUB.md)。真实域名、TLS 和公网连通性需分别验证。
 
 For an explicitly chosen daemon outside the default verified version range, use

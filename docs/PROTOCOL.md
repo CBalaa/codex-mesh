@@ -7,15 +7,20 @@ Codex App Server JSON-RPC protocol carried inside `node.native` requests.
 ## Endpoints and authentication
 
 The listener refuses any non-loopback bind address. Use verified SSH tunnels or
-a TLS terminator with certificate verification. Every control endpoint requires
-`Authorization: Bearer <token>`; tokens must be 32–256 bytes. `/health` exposes
-only the service name and protocol version, without cluster information.
+a TLS terminator with certificate verification. Control endpoints require
+`Authorization: Bearer <token>`; tokens must be 32–256 bytes. The browser-only
+`/v1/rpc` and enrollment-decision paths may instead use the opaque management
+session cookie established by `/v1/web/session`. `/health` exposes only the service
+name and protocol version, without cluster information.
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
 | `GET /v1/node` (WebSocket) | Node | Outbound Node connection, calls, events, replies |
 | `GET /v1/client` (WebSocket) | Operator client | Control calls and cluster/native event subscription |
-| `POST /v1/rpc` | Operator client | One control request and response |
+| `POST /v1/rpc` | Operator client | One control request and response; browser session cookie accepted |
+| `POST /v1/web/session` | Operator client | Exchange bearer Token for a seven-day opaque HttpOnly session cookie |
+| `GET /v1/web/session` | Browser session | Check whether the current cookie is valid |
+| `DELETE /v1/web/session` | Browser session | Remove the server session and expire its cookie |
 | `GET /v1/app?node_id=<UUID-or-unique-name>&global=true` (WebSocket) | Operator client | Native App Server router; omit `global=true` for a selected-Node view |
 
 Credentials are provisioned in a private file (mode 0600), not enrolled through
@@ -49,8 +54,9 @@ IDs, independent of each frontend's request IDs.
 ## Node lifecycle and identity
 
 After opening `/v1/node`, a Node calls `mesh.hello` with `protocol_version: 1`,
-`hostname`, `home_dir`, and `capabilities`. The Hub derives its Node ID and display
-name from the credential. It returns negotiated protocol version, connection
+`node_name`, `hostname`, `home_dir`, and `capabilities`. The Hub derives the Node
+ID from the credential and uses the validated setup `node_name` as the display
+name, keeping internal credential labels out of the UI. It returns negotiated protocol version, connection
 generation, capability names, and heartbeat interval (10 seconds).
 `mesh.heartbeat` updates last-seen using the Hub clock. Message expiry checks on
 Nodes still use their local clock, so tight TTLs require attention to clock skew;
@@ -79,6 +85,8 @@ members only and cannot enroll a new thread or resurrect left/archived membershi
 | --- | --- |
 | `mesh.list_nodes` | Array of persistent IDs, names, capabilities, connectivity, last seen |
 | `mesh.list_agents` | Optional `search`, `offset`, `limit` (1–500), `include_left`; result `agents,total,offset` |
+| `mesh.delete_agent` | Operator-only exact `session_id`; owning Node must acknowledge local leave, then Hub membership becomes `left` |
+| `mesh.delete_node` | Operator-only exact `node_id`; revoke grant and live connection, remove its Hub enrollment/message/Agent/Node records |
 | `mesh.get_agent` | `target_session_id`: exact ID, unique name, or unique ID prefix (at least 8 characters); legacy operator `session_id` also accepted |
 | `mesh.whoami` | Node supplies trusted callback `session_id`; returns owning native Agent metadata |
 | `mesh.get_status` | Protocol version, Nodes, Agent count |
@@ -307,8 +315,10 @@ implementation as proof of every user-visible behavior.
 
 Frames and HTTP bodies are limited to 512 KiB, WebSockets to 128 active
 connections, requests to 32 concurrent per WebSocket, and routed requests to
-256 cluster-wide. HTTP RPC allows 64 concurrent calls. WebSockets allow 200
-frames/second per connection. Routed calls time out after 60 seconds with an
+256 cluster-wide. HTTP RPC allows 64 concurrent calls. Browser management sessions
+are random 256-bit opaque IDs, expire after seven days, are limited to 1024 and
+are not persisted across Hub restart. WebSockets allow 200 frames/second per
+connection. Routed calls time out after 60 seconds with an
 explicit ambiguous-outcome error. Agent registration is bounded to 1000 per Node.
 Audit rows contain time, actor, operation and outcome, never bearer credentials
 or message contents. SQLite WAL persists Nodes, explicit membership, messages,
@@ -345,7 +355,9 @@ only, creates no native thread and enrolls no Agent. Client/operator tokens do
 not pass this endpoint. `credentials issue` is a local Hub-host file operation;
 it adds an atomic per-node or client grant and writes raw token only to a private
 file. New HTTP/WS authentication reads updated grants without Hub restart.
-Existing authenticated connections retain their grant until disconnected.
+Manual grant removal leaves existing authenticated connections in place until
+disconnected. `mesh.delete_node` is the explicit hot-revocation path: it closes
+the current Node connection and removes its grant and Hub records.
 
 The private same-user Node socket additionally accepts `{op:"health"}` and
 returns version, node ID, Hub connectivity and enrolled/active **counts**. It
@@ -362,8 +374,9 @@ responses use `Cache-Control: no-store`; request bodies are limited to 4 KiB.
   `verification_uri`, `expires_at`, `interval` (3 seconds). Same hash pair replays
   the original request to recover a lost response.
 - `GET /v1/enrollment/{id}`: public machine metadata, code, status and expiry only.
-- `POST /v1/enrollment/{id}/decision`: management bearer with explicit
-  `can_enroll_nodes`; body `decision` (`approve`/`deny`) and matching `user_code`.
+- `POST /v1/enrollment/{id}/decision`: management bearer or the opaque web-session
+  cookie with explicit `can_enroll_nodes`; body `decision` (`approve`/`deny`) and
+  matching `user_code`.
 - `POST /v1/enrollment/{id}/poll`, `/complete`, `/cancel`: independent claim bearer;
   never return plaintext credentials. Poll returns state, fixed node ID and expiry.
 

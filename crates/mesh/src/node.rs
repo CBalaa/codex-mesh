@@ -902,6 +902,21 @@ impl Node {
         Ok(result)
     }
 
+    fn leave_local(&self, id: &str) -> Result<Value> {
+        ensure!(self.joined(id)?, "session is not joined on this Node");
+        let mut agent: Value = serde_json::from_str(&self.db.lock().unwrap().query_row(
+            "SELECT agent FROM sessions WHERE session_id=?1",
+            [id],
+            |row| row.get::<_, String>(0),
+        )?)?;
+        agent["membership_status"] = json!("left");
+        self.db.lock().unwrap().execute(
+            "UPDATE sessions SET joined=0,agent=?2 WHERE session_id=?1",
+            params![id, agent.to_string()],
+        )?;
+        Ok(json!({"session_id":id,"membership_status":"left"}))
+    }
+
     async fn dispatch(&self, method: &str, p: Value) -> Result<Value> {
         match method {
             "node.artifact_get" => {
@@ -1035,6 +1050,10 @@ impl Node {
                 }
                 self.publish(agent.clone()).await?;
                 Ok(json!({"session_id":id,"agent":agent}))
+            }
+            "node.leave" => {
+                let id = p["session_id"].as_str().context("missing session_id")?;
+                self.leave_local(id)
             }
             "node.create" => self.create(p).await,
             "node.rename" => {
@@ -1501,16 +1520,7 @@ impl Node {
         }
         if name == "mesh_leave" {
             let result = self.hub("mesh.leave", json!({"session_id":id})).await?;
-            let mut agent: Value = serde_json::from_str(&self.db.lock().unwrap().query_row(
-                "SELECT agent FROM sessions WHERE session_id=?1",
-                [id],
-                |r| r.get::<_, String>(0),
-            )?)?;
-            agent["membership_status"] = json!("left");
-            self.db.lock().unwrap().execute(
-                "UPDATE sessions SET joined=0,agent=?2 WHERE session_id=?1",
-                params![id, agent.to_string()],
-            )?;
+            self.leave_local(id)?;
             return Ok(result);
         }
         if name == "mesh_wait" {

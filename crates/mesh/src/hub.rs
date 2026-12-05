@@ -6,7 +6,7 @@ use axum::{
         DefaultBodyLimit, Query, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -22,7 +22,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{RwLock, broadcast, mpsc, oneshot};
+use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 #[path = "enrollment.rs"]
@@ -32,6 +32,9 @@ const MAX_FRAME: usize = 512 * 1024;
 const MAX_CONTENT: usize = 64 * 1024;
 const NODE_TIMEOUT: i64 = 35;
 const RPC_TIMEOUT: Duration = Duration::from_secs(60);
+const WEB_SESSION_LIFETIME: i64 = 7 * 86400;
+const MAX_WEB_SESSIONS: usize = 1024;
+const WEB_COOKIE: &str = "codex_mesh_session";
 
 fn now() -> i64 {
     SystemTime::now()
@@ -63,6 +66,7 @@ struct Credentials {
 struct NodeConnection {
     generation: i64,
     tx: mpsc::Sender<Value>,
+    revoke: watch::Sender<bool>,
 }
 
 struct Pending {
@@ -71,12 +75,19 @@ struct Pending {
     tx: oneshot::Sender<Value>,
 }
 
+struct WebSession {
+    credential_sha256: String,
+    expires_at: i64,
+}
+
 struct Hub {
     db: Mutex<Connection>,
     public_url: Option<String>,
     enrollment_limits: Mutex<HashMap<String, (i64, u32)>>,
     credentials: Vec<Credential>,
     credentials_file: Option<PathBuf>,
+    credential_mutation: Mutex<()>,
+    web_sessions: Mutex<HashMap<String, WebSession>>,
     nodes: RwLock<HashMap<String, NodeConnection>>,
     pending: Mutex<HashMap<String, Pending>>,
     events: broadcast::Sender<Value>,
@@ -187,6 +198,8 @@ impl Hub {
             enrollment_limits: Mutex::new(HashMap::new()),
             credentials: credentials.credentials,
             credentials_file: None,
+            credential_mutation: Mutex::new(()),
+            web_sessions: Mutex::new(HashMap::new()),
             nodes: RwLock::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             events,
@@ -206,11 +219,14 @@ impl Hub {
             return None;
         }
         let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
-        // Compare all candidates and all bytes. Never log bearer values.
+        self.credential_for_digest(&digest)
+    }
+
+    fn credential_for_digest(&self, digest: &str) -> Option<Credential> {
+        // Compare all bytes and never log bearer values. File-backed grants are
+        // reloaded so revoked credentials and browser sessions fail immediately.
         let reloaded;
         let credentials = if let Some(path) = &self.credentials_file {
-            // New authentication reads atomic operator grants. Existing authenticated
-            // connections retain their grant; this is admission, not live revocation.
             if path.is_symlink() || crate::node::validate_private_file(path).is_err() {
                 return None;
             }
@@ -245,6 +261,42 @@ impl Hub {
             return None;
         }
         Some(credential)
+    }
+
+    fn authenticate_web(&self, headers: &HeaderMap) -> Option<Credential> {
+        let id = web_session_id(headers)?;
+        let digest = {
+            let mut sessions = self.web_sessions.lock().ok()?;
+            let session = sessions.get(&id)?;
+            if session.expires_at <= now() {
+                sessions.remove(&id);
+                return None;
+            }
+            session.credential_sha256.clone()
+        };
+        self.credential_for_digest(&digest)
+            .filter(|credential| credential.role == "client")
+    }
+
+    fn create_web_session(&self, credential: &Credential) -> Result<(String, i64)> {
+        let mut sessions = self
+            .web_sessions
+            .lock()
+            .map_err(|_| anyhow!("web session lock"))?;
+        sessions.retain(|_, session| session.expires_at > now());
+        if sessions.len() >= MAX_WEB_SESSIONS {
+            bail!("too many active web sessions");
+        }
+        let id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let expires_at = now() + WEB_SESSION_LIFETIME;
+        sessions.insert(
+            id.clone(),
+            WebSession {
+                credential_sha256: credential.token_sha256.clone(),
+                expires_at,
+            },
+        );
+        Ok((id, expires_at))
     }
 
     fn audit(&self, actor: &Actor, method: &str, success: bool) {
@@ -625,6 +677,85 @@ impl Hub {
         Ok(json!({"message_id":id,"stage":stage}))
     }
 
+    async fn revoke_node_connection(&self, node: &str) {
+        let connection = self.nodes.write().await.remove(node);
+        if let Some(connection) = connection {
+            let _ = connection.revoke.send(true);
+            if let Ok(db) = self.db.lock() {
+                let _ = db.execute("UPDATE nodes SET online=0 WHERE node_id=?1", [node]);
+            }
+            let _ = self
+                .events
+                .send(json!({"method":"mesh.node_offline","params":{"node_id":node}}));
+        }
+        self.pending
+            .lock()
+            .expect("pending lock")
+            .retain(|_, pending| pending.node_id != node);
+    }
+
+    async fn delete_agent(&self, actor: &Actor, p: &Value) -> Result<Value> {
+        actor.client()?;
+        let id = required(p, "session_id")?;
+        Uuid::parse_str(id).context("session_id must be a native UUID")?;
+        let agent = self.resolve_agent(id)?;
+        anyhow::ensure!(
+            agent["membership_status"] == "joined",
+            "Agent is not joined"
+        );
+        let node = required(&agent, "node_id")?.to_owned();
+        self.node_call(&node, "node.leave", json!({"session_id":id}))
+            .await
+            .context("Node must be online to remove an Agent without allowing it to rejoin")?;
+        self.db
+            .lock()
+            .map_err(|_| anyhow!("database lock"))?
+            .execute(
+                "UPDATE agents SET membership='left',version=version+1,updated_at=?1 WHERE session_id=?2 AND membership='joined'",
+                params![now(), id],
+            )?;
+        Ok(json!({"session_id":id,"membership_status":"left"}))
+    }
+
+    async fn delete_node(&self, actor: &Actor, p: &Value) -> Result<Value> {
+        actor.client()?;
+        let node = required(p, "node_id")?;
+        Uuid::parse_str(node).context("node_id must be a persistent UUID")?;
+        self.revoke_node_connection(node).await;
+        let result = (|| -> Result<Value> {
+            let _mutation = self
+                .credential_mutation
+                .lock()
+                .map_err(|_| anyhow!("credential mutation lock"))?;
+            let credentials = self
+                .credentials_file
+                .as_ref()
+                .context("Hub credentials file is unavailable")?;
+            let revoked = crate::credentials::revoke_node(credentials, node)?;
+            let mut db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+            let tx = db.transaction()?;
+            let existed: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM nodes WHERE node_id=?1)",
+                [node],
+                |row| row.get(0),
+            )?;
+            anyhow::ensure!(revoked || existed, "Node is not registered");
+            tx.execute("DELETE FROM enrollments WHERE node_id=?1", [node])?;
+            tx.execute(
+                "DELETE FROM messages WHERE sender IN (SELECT session_id FROM agents WHERE node_id=?1) OR recipient IN (SELECT session_id FROM agents WHERE node_id=?1)",
+                [node],
+            )?;
+            let removed_agents = tx.execute("DELETE FROM agents WHERE node_id=?1", [node])?;
+            tx.execute("DELETE FROM nodes WHERE node_id=?1", [node])?;
+            tx.commit()?;
+            Ok(
+                json!({"node_id":node,"credential_revoked":revoked,"removed_agents":removed_agents,"deleted":true}),
+            )
+        })();
+        self.revoke_node_connection(node).await;
+        result
+    }
+
     async fn dispatch(&self, actor: &Actor, method: &str, p: Value) -> Result<Value> {
         self.valid_generation(actor).await?;
         if !actor.allows(method) {
@@ -636,14 +767,20 @@ impl Hub {
                 if p["protocol_version"].as_u64() != Some(1) {
                     bail!("unsupported Mesh protocol version");
                 }
+                let name = p["node_name"].as_str().unwrap_or("");
                 let hostname = p["hostname"].as_str().unwrap_or("");
                 let home = p["home_dir"].as_str().unwrap_or("");
-                if hostname.len() > 256 || home.len() > 4096 {
-                    bail!("node metadata too large");
+                if name.is_empty()
+                    || name.len() > 128
+                    || name.chars().any(char::is_control)
+                    || hostname.len() > 256
+                    || home.len() > 4096
+                {
+                    bail!("invalid node name or oversized node metadata");
                 }
                 let capabilities = p.get("capabilities").cloned().unwrap_or(json!({}));
                 let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
-                db.execute("UPDATE nodes SET hostname=?1,home_dir=?2,metadata=?3,online=1,last_seen=?4 WHERE node_id=?5",params![hostname,home,capabilities.to_string(),now(),node])?;
+                db.execute("UPDATE nodes SET name=?1,hostname=?2,home_dir=?3,metadata=?4,online=1,last_seen=?5 WHERE node_id=?6",params![name,hostname,home,capabilities.to_string(),now(),node])?;
                 Ok(
                     json!({"protocol_version":1,"node_id":node,"generation":actor.generation,"time":now(),"heartbeat_interval_seconds":10,"capabilities":["messages","native_rpc","fencing","durable_inbox"]}),
                 )
@@ -670,6 +807,8 @@ impl Hub {
                 Ok(json!({"session_id":id,"membership_status":"left"}))
             }
             "mesh.list_nodes" => self.nodes_value(),
+            "mesh.delete_agent" => self.delete_agent(actor, &p).await,
+            "mesh.delete_node" => self.delete_node(actor, &p).await,
             "mesh.list_agents" => {
                 let all = self.agents_value()?;
                 let query = p["search"].as_str().unwrap_or("").to_lowercase();
@@ -1022,12 +1161,94 @@ fn authorize_routed_native_request(actor: &Actor, request: &Value) -> Result<()>
     Ok(())
 }
 
+fn web_session_id(headers: &HeaderMap) -> Option<String> {
+    headers.get_all(header::COOKIE).iter().find_map(|value| {
+        value.to_str().ok()?.split(';').find_map(|part| {
+            let (name, value) = part.trim().split_once('=')?;
+            if name == WEB_COOKIE
+                && value.len() == 64
+                && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                Some(value.to_owned())
+            } else {
+                None
+            }
+        })
+    })
+}
+
+fn web_no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn web_cookie(hub: &Hub, value: &str, max_age: i64) -> HeaderValue {
+    let secure = hub
+        .public_url
+        .as_deref()
+        .is_some_and(|url| url.starts_with("https://"));
+    HeaderValue::from_str(&format!(
+        "{WEB_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{}",
+        if secure { "; Secure" } else { "" }
+    ))
+    .expect("generated web cookie is a valid header")
+}
+
+async fn web_login(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    let Some(credential) = hub.authenticate(&headers) else {
+        return web_no_store(StatusCode::UNAUTHORIZED.into_response());
+    };
+    if credential.role != "client" {
+        return web_no_store(StatusCode::FORBIDDEN.into_response());
+    }
+    match hub.create_web_session(&credential) {
+        Ok((id, expires_at)) => {
+            let mut response =
+                Json(json!({"authenticated":true,"expires_at":expires_at})).into_response();
+            response.headers_mut().insert(
+                header::SET_COOKIE,
+                web_cookie(&hub, &id, WEB_SESSION_LIFETIME),
+            );
+            web_no_store(response)
+        }
+        Err(_) => web_no_store(StatusCode::TOO_MANY_REQUESTS.into_response()),
+    }
+}
+
+async fn web_session_status(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    if hub.authenticate_web(&headers).is_some() {
+        web_no_store(Json(json!({"authenticated":true})).into_response())
+    } else {
+        web_no_store(StatusCode::UNAUTHORIZED.into_response())
+    }
+}
+
+async fn web_logout(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    if let Some(id) = web_session_id(&headers)
+        && let Ok(mut sessions) = hub.web_sessions.lock()
+    {
+        sessions.remove(&id);
+    }
+    let mut response = Json(json!({"authenticated":false})).into_response();
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, web_cookie(&hub, "", 0));
+    web_no_store(response)
+}
+
 async fn rpc(
     State(hub): State<Arc<Hub>>,
     headers: HeaderMap,
     Json(request): Json<Value>,
 ) -> Response {
-    let Some(credential) = hub.authenticate(&headers) else {
+    let credential = if headers.contains_key(header::AUTHORIZATION) {
+        hub.authenticate(&headers)
+    } else {
+        hub.authenticate_web(&headers)
+    };
+    let Some(credential) = credential else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     if credential.role != "client" {
@@ -1492,6 +1713,8 @@ async fn ws_client(
 
 async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSocket) {
     let (tx, mut rx) = mpsc::channel::<Value>(128);
+    let (revoke, mut revoked) = watch::channel(false);
+    let _revoke_guard = revoke.clone();
     let generation = if credential.role == "node" {
         let node = credential
             .node_id
@@ -1524,6 +1747,7 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
             NodeConnection {
                 generation,
                 tx: tx.clone(),
+                revoke: revoke.clone(),
             },
         );
         Some(generation)
@@ -1581,7 +1805,19 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
     let mut window = tokio::time::Instant::now();
     let mut count = 0u32;
     let per_connection = Arc::new(tokio::sync::Semaphore::new(32));
-    while let Some(Ok(message)) = reader.next().await {
+    loop {
+        let message = tokio::select! {
+            message = reader.next() => message,
+            changed = revoked.changed() => {
+                if changed.is_err() || *revoked.borrow() {
+                    break;
+                }
+                continue;
+            }
+        };
+        let Some(Ok(message)) = message else {
+            break;
+        };
         if hub.valid_generation(&actor).await.is_err() {
             break;
         }
@@ -1710,6 +1946,12 @@ pub async fn run(
             get(|| async { Json(json!({"service":"codex-mesh","protocol_version":1,"version":env!("CARGO_PKG_VERSION")})) }),
         )
         .route("/v1/node/check", get(node_check))
+        .route(
+            "/v1/web/session",
+            get(web_session_status)
+                .post(web_login)
+                .delete(web_logout),
+        )
         .route("/v1/node", get(ws_node))
         .route("/v1/client", get(ws_client))
         .route("/v1/rpc", post(rpc))
@@ -1812,9 +2054,14 @@ mod tests {
         let (hub, actor, other) = fixture();
         let id = join(&hub, &actor);
         let (tx, _rx) = mpsc::channel(1);
+        let (revoke, _revoked) = watch::channel(false);
         hub.nodes.write().await.insert(
             actor.node_id().unwrap().into(),
-            NodeConnection { generation: 1, tx },
+            NodeConnection {
+                generation: 1,
+                tx,
+                revoke,
+            },
         );
         let snapshot = hub.resolve_agent(&id).unwrap();
         hub.dispatch(&actor, "mesh.leave", json!({"session_id":id}))
@@ -2154,6 +2401,271 @@ mod tests {
         assert_eq!(thread["extra"]["mesh"]["homeDir"], "/home/remote");
         assert_eq!(thread["extra"]["mesh"]["connectionStatus"], "offline");
         assert_eq!(thread["extra"]["mesh"]["isLocal"], false);
+    }
+
+    #[tokio::test]
+    async fn web_cookie_restores_management_session_without_persisting_token() {
+        let token = "web-session-test-management-token-more-than-32-bytes";
+        let credentials = Credentials {
+            credentials: vec![Credential {
+                token_sha256: format!("{:x}", Sha256::digest(token)),
+                role: "client".into(),
+                node_id: None,
+                name: "web-manager".into(),
+                operations: None,
+                can_enroll_nodes: false,
+            }],
+        };
+        let root = std::env::temp_dir().join(format!("mesh-web-session-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let file = root.join("credentials.json");
+        std::fs::write(&file, serde_json::to_vec(&json!({"credentials":[{"name":"web-manager","role":"client","token_sha256":format!("{:x}",Sha256::digest(token))}]})).unwrap()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let mut hub = Hub::open(":memory:".into(), credentials).unwrap();
+        hub.credentials_file = Some(file.clone());
+        hub.public_url = Some("https://mesh.example".into());
+        let hub = Arc::new(hub);
+        let mut bearer = HeaderMap::new();
+        bearer.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let login = web_login(State(hub.clone()), bearer).await;
+        assert_eq!(login.status(), StatusCode::OK);
+        assert_eq!(login.headers()[header::CACHE_CONTROL], "no-store");
+        let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(
+            cookie.contains("HttpOnly")
+                && cookie.contains("SameSite=Strict")
+                && cookie.contains("Secure")
+        );
+        assert!(!cookie.contains(token));
+        let pair = cookie.split(';').next().unwrap();
+        let mut browser = HeaderMap::new();
+        browser.insert(header::COOKIE, pair.parse().unwrap());
+        assert_eq!(
+            web_session_status(State(hub.clone()), browser.clone())
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        let response = rpc(
+            State(hub.clone()),
+            browser.clone(),
+            Json(json!({"id":1,"method":"mesh.list_nodes","params":{}})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        std::fs::write(&file, r#"{"credentials":[]}"#).unwrap();
+        assert_eq!(
+            web_session_status(State(hub.clone()), browser.clone())
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let logout = web_logout(State(hub.clone()), browser.clone()).await;
+        assert!(
+            logout.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .contains("Max-Age=0")
+        );
+        assert_eq!(
+            web_session_status(State(hub.clone()), browser)
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn hello_uses_setup_display_name_instead_of_credential_label() {
+        let (hub, actor, _) = fixture();
+        let (tx, _rx) = mpsc::channel(1);
+        let (revoke, _revoked) = watch::channel(false);
+        hub.nodes.write().await.insert(
+            actor.node_id().unwrap().into(),
+            NodeConnection {
+                generation: 1,
+                tx,
+                revoke,
+            },
+        );
+        hub.dispatch(&actor, "mesh.hello", json!({"protocol_version":1,"node_name":"chosen-host","hostname":"machine","home_dir":"/home/test"})).await.unwrap();
+        let nodes = hub.nodes_value().unwrap();
+        assert_eq!(nodes[0]["node_name"], "chosen-host");
+        assert!(
+            hub.dispatch(
+                &actor,
+                "mesh.hello",
+                json!({"protocol_version":1,"node_name":"bad\nname"})
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(hub.nodes_value().unwrap()[0]["node_name"], "chosen-host");
+    }
+
+    #[tokio::test]
+    async fn agent_removal_requires_online_node_and_updates_membership() {
+        let (hub, node, _) = fixture();
+        let id = join(&hub, &node);
+        let manager = Actor {
+            credential: Credential {
+                token_sha256: "c".repeat(64),
+                role: "client".into(),
+                node_id: None,
+                name: "manager".into(),
+                operations: None,
+                can_enroll_nodes: false,
+            },
+            generation: None,
+            controller: None,
+        };
+        assert!(
+            hub.delete_agent(&node, &json!({"session_id":id}))
+                .await
+                .is_err()
+        );
+        assert!(
+            hub.delete_agent(&manager, &json!({"session_id":id}))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            hub.resolve_agent(&id).unwrap()["membership_status"],
+            "joined"
+        );
+        let (tx, mut rx) = mpsc::channel(1);
+        let (revoke, _revoked) = watch::channel(false);
+        hub.nodes.write().await.insert(
+            node.node_id().unwrap().into(),
+            NodeConnection {
+                generation: 1,
+                tx,
+                revoke,
+            },
+        );
+        let hub = Arc::new(hub);
+        let responder = {
+            let hub = hub.clone();
+            tokio::spawn(async move {
+                let request = rx.recv().await.unwrap();
+                assert_eq!(request["method"], "node.leave");
+                let request_id = request["id"].as_str().unwrap().to_owned();
+                let pending = hub.pending.lock().unwrap().remove(&request_id).unwrap();
+                pending
+                    .tx
+                    .send(json!({"id":request_id,"result":{"membership_status":"left"}}))
+                    .unwrap();
+            })
+        };
+        let result = hub
+            .delete_agent(&manager, &json!({"session_id":id}))
+            .await
+            .unwrap();
+        assert_eq!(result["membership_status"], "left");
+        responder.await.unwrap();
+        assert_eq!(hub.resolve_agent(&id).unwrap()["membership_status"], "left");
+    }
+
+    #[tokio::test]
+    async fn node_removal_revokes_file_connection_and_hub_records() {
+        let (mut hub, mut node, other) = fixture();
+        let token = "deleted-node-token-with-more-than-32-characters";
+        node.credential.token_sha256 = format!("{:x}", Sha256::digest(token));
+        hub.credentials[0].token_sha256 = node.credential.token_sha256.clone();
+        let manager = Actor {
+            credential: Credential {
+                token_sha256: "c".repeat(64),
+                role: "client".into(),
+                node_id: None,
+                name: "manager".into(),
+                operations: None,
+                can_enroll_nodes: false,
+            },
+            generation: None,
+            controller: None,
+        };
+        let root = std::env::temp_dir().join(format!("mesh-node-delete-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let file = root.join("credentials.json");
+        std::fs::write(&file, serde_json::to_vec(&json!({"credentials":[
+            {"name":"one","role":"node","node_id":node.node_id().unwrap(),"token_sha256":node.credential.token_sha256},
+            {"name":"two","role":"node","node_id":other.node_id().unwrap(),"token_sha256":other.credential.token_sha256},
+            {"name":"manager","role":"client","token_sha256":"c".repeat(64)}
+        ]})).unwrap()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        hub.credentials_file = Some(file.clone());
+        let first = join(&hub, &node);
+        let second = join(&hub, &other);
+        hub.send_message(
+            &node,
+            &json!({"session_id":first,"recipient_session_id":second,"content":"test"}),
+        )
+        .unwrap();
+        let (tx, _rx) = mpsc::channel(1);
+        let (revoke, mut revoked) = watch::channel(false);
+        hub.nodes.write().await.insert(
+            node.node_id().unwrap().into(),
+            NodeConnection {
+                generation: 1,
+                tx,
+                revoke,
+            },
+        );
+        let result = hub
+            .delete_node(&manager, &json!({"node_id":node.node_id().unwrap()}))
+            .await
+            .unwrap();
+        assert_eq!(result["credential_revoked"], true);
+        assert_eq!(result["removed_agents"], 1);
+        assert!(*revoked.borrow_and_update());
+        assert!(hub.resolve_agent(&first).is_err());
+        assert_eq!(hub.resolve_agent(&second).unwrap()["session_id"], second);
+        let grants: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(grants["credentials"].as_array().unwrap().len(), 2);
+        assert!(
+            !grants["credentials"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["node_id"] == node.node_id().unwrap())
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        assert!(hub.authenticate(&headers).is_none());
+        assert_eq!(
+            hub.db
+                .lock()
+                .unwrap()
+                .query_row("SELECT count(*) FROM messages", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert!(
+            hub.delete_node(&node, &json!({"node_id":other.node_id().unwrap()}))
+                .await
+                .is_err()
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

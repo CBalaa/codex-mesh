@@ -10,19 +10,17 @@
 <body>
   <header><a class="brand" href="/">M<span>Codex Mesh</span></a><span class="badge">集群管理</span><span id="connection">未连接</span></header>
   <main>
-    <section class="intro"><p class="eyebrow">SESSION-NATIVE NETWORK</p><h1>你的 Agent，在一个地方。</h1><p>查看已明确加入 Mesh 的原生 Codex 会话和节点状态。</p></section>
+    <section class="intro"><p class="eyebrow">SESSION-NATIVE NETWORK</p><h1>你的 Agent，在一个地方。</h1></section>
     <section class="panel" id="login-panel" aria-labelledby="login-title">
-      <h2 id="login-title">连接集群</h2><p>输入 Hub 签发的管理凭据。凭据仅保留在此页面内存中，刷新或断开后清除。</p>
+      <h2 id="login-title">连接集群</h2><p>输入 Hub 签发的管理凭据。验证成功后，Hub 会设置有效期为 7 天的 HttpOnly 会话 Cookie，刷新和重新打开页面无需重复输入。</p>
       <form id="login-form"><label for="token">管理凭据</label><div class="row"><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴管理 token" required minlength="32" maxlength="256"><button type="submit" id="connect">连接</button></div></form>
-      <p class="hint">此界面只查询集群元数据，不加入会话、不启动推理、不读取会话历史。</p>
+      <p class="hint">原始 Token 不写入 Cookie 或浏览器存储；退出登录会清除服务端会话和 Cookie。</p>
     </section>
     <div id="status" role="status" aria-live="polite"></div>
     <section id="dashboard" hidden>
-      <div class="toolbar"><p id="updated">尚未刷新</p><div class="row"><label class="check"><input id="auto-refresh" type="checkbox" checked>每 10 秒刷新</label><button id="refresh" class="secondary">刷新</button><button id="disconnect" class="secondary">断开</button></div></div>
+      <div class="toolbar"><p id="updated">尚未刷新</p><div class="row"><label class="check"><input id="auto-refresh" type="checkbox" checked>每 10 秒刷新</label><button id="refresh" class="secondary">刷新</button><button id="disconnect" class="secondary">退出登录</button></div></div>
       <div class="stats"><div class="panel"><span>已加入 Agent</span><strong id="agent-count">0</strong></div><div class="panel"><span>在线节点</span><strong id="online-count">0</strong></div><div class="panel"><span>已登记节点</span><strong id="node-count">0</strong></div></div>
-      <section class="panel"><div class="section-head"><h2>Agent</h2><label for="search" class="sr-only">搜索 Agent</label><input id="search" type="search" placeholder="搜索名称、Thread ID 或节点"></div><p class="hint">仅显示 membership 为 joined 的会话。离线节点上的已加入会话也保留显示。</p><div class="table-wrap"><table><thead><tr><th>Agent / 原生 Thread ID</th><th>节点</th><th>任务状态</th><th>连接</th><th>原生工作目录</th></tr></thead><tbody id="agents"></tbody></table></div><p id="agents-empty" class="empty" hidden>暂无匹配的已加入 Agent。</p></section>
-      <section class="panel"><h2>节点</h2><div class="table-wrap"><table><thead><tr><th>节点 / Node ID</th><th>主机</th><th>连接</th><th>最近活动</th></tr></thead><tbody id="nodes"></tbody></table></div><p id="nodes-empty" class="empty" hidden>尚无已登记节点。</p></section>
-      <p class="hint">列表不是事务快照；集群变化时请刷新。Hub 负责认证和消息路由，各 Agent 独立执行任务。</p>
+      <section class="panel"><div class="section-head"><h2>节点与 Agent</h2><label for="search" class="sr-only">搜索节点或 Agent</label><input id="search" type="search" placeholder="搜索节点、名称或 Thread ID"></div><div id="node-list" class="node-list"></div><p id="nodes-empty" class="empty" hidden>暂无匹配的节点。</p></section>
     </section>
   </main>
   <footer>Codex Mesh · Native sessions. Peer collaboration.</footer>

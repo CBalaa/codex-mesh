@@ -142,6 +142,15 @@ fn read(db: &Connection, id: &str) -> Result<Enrollment> {
     }))?)
 }
 fn finalize_approval(hub: &Hub, entry: &Enrollment) -> Result<()> {
+    let _mutation = hub
+        .credential_mutation
+        .lock()
+        .map_err(|_| anyhow!("credential mutation lock"))?;
+    let entry = {
+        let db = hub.db.lock().map_err(|_| anyhow!("database unavailable"))?;
+        read(&db, &entry.id)?
+    };
+    anyhow::ensure!(entry.status == "approving", "enrollment is not approving");
     let credentials = hub
         .credentials_file
         .as_ref()
@@ -312,10 +321,12 @@ async fn decision(
     if limited(&hub, "decision", 60) {
         return error(StatusCode::TOO_MANY_REQUESTS, "too many approval attempts");
     }
-    let Some(manager) = hub
-        .authenticate(&headers)
-        .filter(|c| c.role == "client" && c.can_enroll_nodes)
-    else {
+    let manager = if headers.contains_key("authorization") {
+        hub.authenticate(&headers)
+    } else {
+        hub.authenticate_web(&headers)
+    };
+    let Some(manager) = manager.filter(|c| c.role == "client" && c.can_enroll_nodes) else {
         return error(
             StatusCode::FORBIDDEN,
             "management token lacks node enrollment permission",

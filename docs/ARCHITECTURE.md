@@ -89,22 +89,39 @@ credentials live in a separate saved configuration, used only by operator tools.
 Changed setup stops a managed Node only when its enrolled/active counts are zero;
 unchanged setup retains the process. No npm install hook restarts anything.
 
-## Read-only Hub dashboard (0.3.0)
+## Hub web management
 
 Hub embeds HTML/CSS/JavaScript at `/`, `/dashboard.css`, `/dashboard.js`. Public
-assets contain no metadata or credentials. The browser calls only same-origin
-management RPC `mesh.list_agents` and `mesh.list_nodes`, using client bearer auth;
-node credentials are rejected by HTTP RPC. Agent pagination uses batches of 500
-and native Thread ID deduplication. Credentials remain in page memory; disconnect
-clears rows/state and ignores late responses. CSP, no-store, frame denial and
-textContent rendering constrain browser exposure. There is no browser enrollment,
-message mutation, model scheduling or private history API. A verified HTTPS proxy
-must front the still-loopback-only Hub for public domain use.
+assets contain no metadata or credentials. `POST /v1/web/session` validates a
+client bearer Token and returns an opaque random session in an HttpOnly,
+SameSite=Strict cookie (Secure with an HTTPS public URL). Neither the browser nor
+the session store contains the original Token. Sessions expire after seven days,
+are bounded to 1024, live in Hub memory and therefore require login again after a
+Hub restart. Each use reloads the underlying grant, so management revocation also
+invalidates existing cookies. Logout removes both the server session and cookie.
+
+The same-origin RPC methods are `mesh.list_agents`, `mesh.list_nodes`,
+`mesh.delete_agent` and `mesh.delete_node`; node credentials are rejected. Exact
+operation ACLs still apply. Agent pagination uses batches of 500 and native Thread
+ID deduplication. The UI groups joined Agents under their owning Node, with
+independent expand/collapse, search and confirmation before deletion.
+
+Agent removal requires the owning Node to be online. Hub first calls `node.leave`
+so the Node durably clears local membership and cannot re-advertise the Agent on
+reconnect, then marks Hub membership `left`. Node removal atomically deletes only
+that Node's grant from the shared credential document, closes its active
+connection, and removes its enrollment, Mesh message, Agent and Node metadata.
+Other credentials remain intact. Neither action deletes a native Codex session or
+history, and neither is a peer-model operation. CSP, no-store, frame denial and
+textContent rendering constrain browser exposure. A verified HTTPS proxy must
+front the still-loopback-only Hub for public domain use.
 
 ## Browser-authorized node admission (0.4.0)
 
-Interactive first setup prints a short-lived `/activate/<request-id>` link and
-confirmation code. The existing management credential can approve only after the
+Interactive first setup asks for a display name (hostname by default), then
+prints a short-lived `/activate/<request-id>` link and confirmation code. Node
+hello carries that display name, so internal credential labels such as
+`browser-<request-id>` are not used as the dashboard machine name. The existing management credential can approve only after the
 Hub operator explicitly enables its `can_enroll_nodes` flag; existing `client`
 role/default operation grants never imply this new permission. No new management
 Token is introduced. The dashboard still reads metadata; the separate activation
@@ -126,8 +143,10 @@ approved credentials remain recoverable. URLs expose neither manager credentials
 nor claim secrets. Public metadata contains only self-reported machine information,
 code, expiry and status. Claim-bearing polls/completion are separate from
 manager-authorized approval, have bounded bodies and rate limits, and use no-store.
-The browser keeps manager authentication in memory only. CLI revalidates activation
-URLs against its configured origin and exact request path before opening them.
+The activation page shares the dashboard's opaque management cookie; a new Token
+login establishes that session before approval, and an existing session needs no
+second Token entry. CLI revalidates activation URLs against its configured origin
+and exact request path before opening them.
 
 Pending client records survive clean interruption; unclean termination retains
 the existing explicit stale-lock repair. File-based and saved-node credentials

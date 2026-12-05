@@ -51,6 +51,7 @@ export async function browserEnrollment({root,hub,nodeName,version,request,valid
   const file=path.join(root,pendingName);
   let state=pendingEnrollment(root);
   if(state&&state.hub!==hub)throw new Error('Pending browser authorization belongs to a different Hub; resume it with that Hub or explicitly use --node-token-file.');
+  if(state&&nodeName&&nodeName!==state.node_name)throw new Error(`Pending browser authorization uses node name "${state.node_name}"; resume it with that name.`);
   if(!state) {
     state={hub,version,node_name:nodeName||os.hostname(),hostname:os.hostname(),token:crypto.randomBytes(32).toString('hex'),claim:crypto.randomBytes(32).toString('hex')};
     write(file,state);

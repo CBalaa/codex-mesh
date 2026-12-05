@@ -376,3 +376,31 @@ Stop only the named project services when needed:
 
 Runtime state and native histories are retained. Never clean unrelated Codex
 sessions, authentication storage, services or user files as part of these tests.
+
+## Isolated web management and setup-name acceptance
+
+Build the current Hub, then run the following with the existing ignored
+`websockets==15.0.1` environment and a Playwright installation:
+
+```sh
+cargo build --release --locked
+CODEX_MESH_PLAYWRIGHT_MODULE=/absolute/path/to/playwright \
+  .mesh/venv/bin/python scripts/probe-web-management.py \
+  --binary target/release/codex-mesh \
+  --evidence .mesh/web-management-NEW-RUN.json
+```
+
+The harness creates only a temporary Hub, credential document, SQLite database,
+PTY setup homes and transport-level fake Node. It never connects the destructive
+browser checks to an existing Hub. It tests blank/custom interactive setup names,
+Node hello display naming, real Chromium HttpOnly-cookie login/reload/logout,
+activation-page session reuse, grouped expand/collapse, Agent removal and Node
+removal. Backend assertions inspect the actual credential JSON and SQLite file,
+verify the removed Node Token receives HTTP 401 and its WebSocket closes, and
+preserve the manager credential.
+
+This is not a native Codex/model test: Agents are synthetic metadata owned by the
+fake transport Node, and no native history is read or created. The setup PTY runs
+stop at pending browser approval, before daemon/service installation. Use a new
+evidence path for each run. Read-only checks against an existing Hub remain
+available through `scripts/probe-hub-web.mjs`.

@@ -657,3 +657,36 @@ metadata confirms the package SHA1 `90e00d9f48bfd9569245ed2f26378f3c592f232f`.
 A fresh isolated global install and `npm exec --package=...@0.4.0` both report
 `codex-mesh 0.4.0`. GitHub Release asset verification and npm install were done
 without changing the running public Hub. No remote deployment occurred.
+
+## 2026-12-05 — web session, node naming and management deletion (source)
+
+Implemented the requested web workflow on the 0.4.0 source line without changing
+protocol version or publishing/deploying a new artifact. Interactive setup now
+asks for a node display name, defaulting to hostname; Node hello updates the Hub
+display name instead of exposing internal `browser-<request-id>` credential
+labels. Non-interactive `--node-name` and resumable enrollment behavior remain.
+
+The dashboard and activation page share an opaque seven-day HttpOnly,
+SameSite=Strict management cookie (Secure with HTTPS public URL). Original
+management Tokens are not stored in cookies/localStorage. Server sessions are
+bounded and memory-only, so Hub restart requires a new login; grant revalidation
+and logout revoke access. Agents are grouped under owning Nodes with
+expand/collapse, search and confirmed deletion.
+
+`mesh.delete_agent` requires an online owning Node and durable local leave before
+marking Hub membership left. `mesh.delete_node` atomically removes only that
+Node's entry from the shared credential JSON, disconnects/fences the live Node,
+and deletes its enrollment/Mesh-message/Agent/Node Hub records. Approval and
+deletion are serialized against re-provisioning races. Neither operation deletes
+native Codex sessions/history or other credentials. Exact operation ACLs apply.
+
+Validation: formatter, locked all-target Clippy with warnings denied, **53 Rust
+passed / 1 conditional ignored**, **21 npm tests passed**, release build and all
+70-file upstream patch replay checks passed. Real isolated PTY/Rust Hub/Chromium
+acceptance passed 11 orchestration checks plus all 16 browser subchecks; evidence
+`.mesh/web-management-040-third.json`. The browser run verified reload without a
+Token, activation without a second Token, hierarchy, both deletions, mobile
+layout and logout. Backend checks verified actual file/DB deletion, Node 401 and
+connection closure. No native model/daemon or production fleet was touched;
+fake transport Agents mean native-history behavior was not re-accepted here.
+No npm publication, remote deployment or Git push occurred.

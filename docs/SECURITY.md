@@ -57,7 +57,13 @@ Discovery-only client subscriptions do not receive native event contents.
 Native `mesh/control` also requires the grant for the inner operation, such as
 `mesh.send_message` or `mesh.create_agent`; `mesh.native` alone does not authorize
 these shortcuts. Unknown operations are rejected before forwarding.
-Deletion and permission escalation are not exposed as peer operations.
+Deletion and permission escalation are not exposed as peer operations. Web
+Agent/Node deletion requires a client credential whose exact operation ACL allows
+the deletion method. Agent deletion first updates the owning Node's durable local
+membership and never invokes native thread deletion. Node deletion affects only
+its grant and Hub metadata/Mesh messages, preserves other credentials and native
+histories, and serializes with browser enrollment finalization so a deleted Node
+cannot be recreated by an in-flight approval.
 
 ## Transport and credentials
 
@@ -70,8 +76,10 @@ The unauthenticated health route contains no cluster metadata.
 Hub credentials contain SHA-256 token digests in a private mode-0600 file. Node
 bearer tokens are independent random secrets, loaded from private runtime files.
 Never put tokens in CLI arguments, Git, screenshots or logs. Never open, copy or
-upload Codex authentication files. Revocation currently requires updating the
-Hub credential file and restarting the project-owned Hub; hot reload is unimplemented.
+upload Codex authentication files. New authentication reloads the private grant
+file. Manual grant removal does not disconnect an existing connection; the
+operator-only `mesh.delete_node` action removes the grant, explicitly closes the
+Node connection and fences subsequent operations.
 
 The local native transport bridge listens only on a random loopback port and
 requires bearer authentication before connecting upstream. It exists because
@@ -202,9 +210,13 @@ request. The separate random claim secret stays in a private local resumable fil
 
 CLI-generated Node Token plaintext never enters the enrollment request or Hub
 storage. The usual authenticated `/v1/node/check` sends it in the Authorization
-header after approval. Browser management Token is memory-only, sent in an
-Authorization header to the configured same origin, with no redirects, cookies
-or browser storage. Authorization URLs contain neither Token nor claim secret.
+header after approval. Browser login sends the management Token once in an
+Authorization header to the configured same origin. Hub returns an opaque random
+seven-day session cookie with HttpOnly and SameSite=Strict (Secure for an HTTPS
+public URL); neither cookie nor browser storage contains the original Token.
+Sessions are bounded, held only in Hub memory, revalidate the current management
+grant on every use, and are removed by logout or Hub restart. Authorization URLs
+contain neither Token nor claim secret.
 Verify the confirmation code and machine information against your own terminal;
 self-reported hostnames are not machine attestation. Request IDs are random,
 short-lived requests are bounded/rate-limited, and metadata is intentionally

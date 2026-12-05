@@ -94,10 +94,12 @@ Open `https://mesh.example.com/` after the dashboard-capable Hub is running.
 Use a separately issued **client/management credential**, not a Node credential.
 The page may load without a credential; Agent/node data must still be protected
 by Hub authentication. Enter the management credential into the dashboard only
-on the intended trusted HTTPS origin. The interface keeps it in memory for that
-page, not in a URL, localStorage, a cookie or Git. Reloading/logging out should
-clear it. The UI lists all pages of registered metadata; an empty result does
-not authorize discovering unregistered sessions.
+on the intended trusted HTTPS origin. After validation, Hub sets a seven-day
+opaque HttpOnly, SameSite=Strict, Secure session cookie; the original Token is not
+put in a URL, localStorage, the cookie or Git. Reloading restores the session,
+while logging out clears it. Sessions are in Hub memory and login is required
+again after a Hub restart. The UI lists all pages of registered metadata; an empty
+result does not authorize discovering unregistered sessions.
 
 Issue management and per-machine Node credentials on the Hub host:
 
@@ -113,8 +115,9 @@ Issue management and per-machine Node credentials on the Hub host:
 Transfer each token only to its intended operator/machine through an
 authenticated private channel. Token values never belong in shell arguments,
 URLs, logs, screenshots, issue reports or the npm package. Issuance admits new
-authentications without restarting a new Hub; existing connections retain their
-grant, so removing a grant does not immediately revoke an existing connection.
+authentications without restarting a Hub. Manual grant removal blocks new
+authentications but does not disconnect an existing connection; the dashboard's
+**delete Node** action performs explicit immediate revocation and disconnect.
 
 The remote machine can then use:
 
@@ -174,8 +177,9 @@ codex-mesh credentials allow-node-enrollment \
 Set `--public-url https://mesh.example.com` in the Hub service command, keeping
 the loopback bind. New clients run interactive `codex-mesh setup`, open the
 printed `/activate/<request-id>` link, compare the code and machine information,
-and enter this same management Token to approve. The machine receives its own
-independent node credential; the management Token stays in the browser.
+and enter this same management Token to approve (or reuse the existing dashboard
+session cookie). The machine receives its own independent node credential; the
+original management Token is not stored in the browser or sent to that machine.
 The existing reverse proxy must preserve `/activate/*` and `/v1/enrollment/*`;
 the catch-all Caddy reverse_proxy already does. Keep request bodies and
 Authorization headers out of logs. File-based node provisioning remains

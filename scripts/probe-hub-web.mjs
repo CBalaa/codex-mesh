@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Operator acceptance against an already running Hub. No joins or inference.
+// Read-only operator acceptance against an already running Hub. No joins or inference.
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
@@ -30,15 +30,26 @@ try {
  await page.locator('#dashboard').waitFor({state:'visible'});
  checks.authenticatedMetadata=Number.isInteger(Number(await page.locator('#agent-count').textContent()));
  checks.credentialInputCleared=await page.locator('#token').inputValue()==='';
- checks.noPersistentBrowserCredentials=await page.evaluate(()=>localStorage.length===0&&sessionStorage.length===0&&document.cookie==='');
+ const cookies=await context.cookies();const session=cookies.find(cookie=>cookie.name==='codex_mesh_session');
+ checks.httpOnlySessionCookie=!!session?.httpOnly&&session.sameSite==='Strict'&&!session.value.includes(token);
+ checks.noPersistentBrowserToken=await page.evaluate(()=>localStorage.length===0&&sessionStorage.length===0&&document.cookie==='');
+ await page.reload();await page.locator('#dashboard').waitFor({state:'visible'});
+ checks.reloadRestoresSession=await page.locator('#token').inputValue()==='';
  checks.onlyReadMetadata=methods.every(m=>['mesh.list_agents','mesh.list_nodes'].includes(m));
  checks.noPageErrors=pageErrors.length===0;
  const counts={agents:await page.locator('#agent-count').textContent(),nodes:await page.locator('#node-count').textContent()};
+ if(Number(counts.nodes)>0){
+  checks.nodesContainAgents=await page.locator('.node-group').count()===Number(counts.nodes);
+  await page.locator('.node-group').first.getByRole('button',{name:'收起',exact:true}).click();
+  checks.nodeCollapses=await page.locator('.node-group').first.locator('.node-agents').count()===0;
+  await page.locator('.node-group').first.getByRole('button',{name:'展开',exact:true}).click();
+ }
  await page.setViewportSize({width:390,height:844});
  checks.mobileLayout=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
  if(process.env.CODEX_MESH_WEB_SCREENSHOT)await page.screenshot({path:process.env.CODEX_MESH_WEB_SCREENSHOT,fullPage:true});
- await page.locator('#disconnect').click();
- checks.disconnectClearsRows=await page.locator('#agents tr').count()===0&&await page.locator('#nodes tr').count()===0&&await page.locator('#dashboard').isHidden();
+ await page.locator('#disconnect').click();await page.locator('#login-panel').waitFor({state:'visible'});
+ checks.disconnectClearsRows=await page.locator('#node-list').evaluate(element=>element.childElementCount===0)&&await page.locator('#dashboard').isHidden();
+ checks.logoutClearsCookie=(await context.cookies()).every(cookie=>cookie.name!=='codex_mesh_session');
  console.log(JSON.stringify({checks,counts,passed:Object.values(checks).every(Boolean)},null,2));
  if(!Object.values(checks).every(Boolean))process.exitCode=1;
 } finally {await browser.close();}

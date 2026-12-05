@@ -31,7 +31,9 @@ try {
   await page.waitForFunction(()=>['approved','completed'].includes(document.querySelector('#status').dataset.state),{},{timeout:20000});
   result.checks.approved=true;
   result.checks.tokenInputCleared=await page.locator('#token').inputValue()==='';
-  result.checks.noBrowserStorage=await page.evaluate(()=>localStorage.length===0&&sessionStorage.length===0&&document.cookie==='');
+  result.checks.noBrowserTokenStorage=await page.evaluate(()=>localStorage.length===0&&sessionStorage.length===0&&document.cookie==='');
+  const cookies=await context.cookies(),session=cookies.find(cookie=>cookie.name==='codex_mesh_session');
+  result.checks.httpOnlyManagementSession=!!session?.httpOnly&&session.sameSite==='Strict'&&!session.value.includes(token);
   result.checks.noTokenInUrlOrBody=outgoing.every(r=>!r.url.includes(token)&&!r.body.includes(token));
   result.checks.sameOriginRequests=outgoing.every(r=>new URL(r.url).origin===url.origin);
   await page.reload();

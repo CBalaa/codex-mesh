@@ -3,71 +3,125 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-// Exercise the shipped script against a minimal DOM and real fetch-shaped RPC
-// responses. The fixture includes peer text that must remain text, never markup.
-test('dashboard paginates joined metadata, keeps credential in memory and clears on disconnect', async () => {
+const script = fs.readFileSync(new URL('../../crates/mesh/src/web/dashboard.js', import.meta.url), 'utf8');
+const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+const response = (status, value = {}) => ({ok: status >= 200 && status < 300, status, json: async () => value});
+
+function fixture({count = 2} = {}) {
+  const state = {
+    cookie: false, calls: [], deletions: [],
+    nodes: [{node_id: 'node-1', node_name: 'host', hostname: 'machine', connection_status: 'online', last_seen_at: 1}],
+    agents: Array.from({length: count}, (_, i) => ({
+      session_id: 'thread-' + i, name: i === 0 ? '<img src=x onerror=alert(1)>' : 'agent-' + i,
+      cwd: '/native/path', node_id: 'node-1', node_name: 'host', task_status: 'idle', connection_status: 'online'
+    }))
+  };
+  state.fetch = async (url, options = {}) => {
+    assert.equal(options.redirect, 'error'); assert.equal(options.credentials, 'same-origin'); assert.equal(options.cache, 'no-store');
+    if (url === '/v1/web/session') {
+      if (options.method === 'POST') {
+        if (options.headers.Authorization !== 'Bearer ' + 'a'.repeat(40)) return response(401);
+        state.cookie = true; return response(200, {authenticated: true});
+      }
+      if (options.method === 'DELETE') { state.cookie = false; return response(200, {authenticated: false}); }
+      return response(state.cookie ? 200 : 401, {authenticated: state.cookie});
+    }
+    assert.equal(url, '/v1/rpc');
+    if (!state.cookie) return response(401);
+    const request = JSON.parse(options.body); state.calls.push(request);
+    if (request.method === 'mesh.list_nodes') return response(200, {result: state.nodes});
+    if (request.method === 'mesh.list_agents') {
+      const offset = request.params.offset, page = state.agents.slice(offset, offset + request.params.limit);
+      return response(200, {result: {total: state.agents.length, agents: page}});
+    }
+    if (request.method === 'mesh.delete_agent') {
+      state.deletions.push(request); state.agents = state.agents.filter(agent => agent.session_id !== request.params.session_id);
+      return response(200, {result: {membership_status: 'left'}});
+    }
+    if (request.method === 'mesh.delete_node') {
+      state.deletions.push(request); state.nodes = state.nodes.filter(node => node.node_id !== request.params.node_id);
+      state.agents = state.agents.filter(agent => agent.node_id !== request.params.node_id);
+      return response(200, {result: {deleted: true}});
+    }
+    assert.fail(request.method);
+  };
+  return state;
+}
+
+function page(state) {
   class Element {
-    children = []; listeners = {}; value = ''; hidden = false; checked = true;
-    textContent = ''; disabled = false; className = '';
-    append(child) { this.children.push(child); }
+    constructor(tag = '') { this.tag = tag; this.children = []; this.listeners = {}; this.value = ''; this.hidden = false; this.checked = true; this.textContent = ''; this.disabled = false; this.className = ''; this.attributes = {}; }
+    append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     addEventListener(name, callback) { this.listeners[name] = callback; }
+    setAttribute(name, value) { this.attributes[name] = value; }
   }
-  const elements = new Map();
-  const get = id => {
-    if (!elements.has(id)) elements.set(id, new Element());
-    return elements.get(id);
-  };
-  let timer;
-  const calls = [];
+  const elements = new Map(), created = [];
+  const get = id => { if (!elements.has(id)) elements.set(id, new Element('#' + id)); return elements.get(id); };
+  get('dashboard').hidden = true;
   const context = vm.createContext({
-    document: {getElementById: get, createElement: () => new Element(), hidden: false},
-    location: {host: 'mesh.example.test'},
-    AbortSignal,
-    setInterval: callback => { timer = callback; },
-    fetch: async (url, options) => {
-      assert.equal(url, '/v1/rpc');
-      assert.equal(options.redirect, 'error');
-      assert.equal(options.credentials, 'omit');
-      assert.equal(options.cache, 'no-store');
-      assert.equal(options.headers.Authorization, 'Bearer ' + 'a'.repeat(40));
-      const request = JSON.parse(options.body); calls.push(request);
-      assert.ok(['mesh.list_nodes', 'mesh.list_agents'].includes(request.method));
-      let result;
-      if (request.method === 'mesh.list_nodes') {
-        result = [{node_id: 'node-1', node_name: 'host', hostname: 'host', connection_status: 'online', last_seen_at: 1}];
-      } else {
-        const offset = request.params.offset;
-        assert.equal(request.params.limit, 500);
-        const count = offset === 0 ? 500 : 1;
-        result = {total: 501, agents: Array.from({length: count}, (_, i) => ({
-          session_id: 'thread-' + (offset + i), name: '<img src=x onerror=alert(1)>',
-          cwd: '/native/path', node_name: 'host', task_status: 'idle', connection_status: 'online'
-        }))};
-      }
-      return {ok: true, status: 200, json: async () => ({result})};
-    }
+    document: {getElementById: get, createElement: tag => { const item = new Element(tag); created.push(item); return item; }, hidden: false},
+    window: {confirm: () => true}, location: {host: 'mesh.example.test'}, AbortSignal,
+    setInterval: callback => { context.timer = callback; }, fetch: state.fetch
   });
-  vm.runInContext(fs.readFileSync(new URL('../../crates/mesh/src/web/dashboard.js', import.meta.url), 'utf8'), context);
-  get('token').value = 'a'.repeat(40);
-  get('login-form').listeners.submit({preventDefault() {}});
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(get('token').value, '');
-  assert.equal(get('status').textContent, '');
-  assert.equal(get('agent-count').textContent, '501');
-  assert.equal(get('agents').children.length, 501);
-  assert.equal(get('agents').children[0].children[0].textContent, '<img src=x onerror=alert(1)>');
-  assert.equal(get('agents').children[0].children[4].textContent, '/native/path');
-  assert.deepEqual(calls.filter(c => c.method === 'mesh.list_agents').map(c => c.params.offset), [0, 500]);
-  assert.equal(get('node-count').textContent, '1');
-  assert.equal(get('online-count').textContent, '1');
-  get('search').value = 'thread-500'; get('search').listeners.input();
-  assert.equal(get('agents').children.length, 1);
-  get('disconnect').listeners.click();
-  assert.equal(get('agents').children.length, 0);
-  assert.equal(get('nodes').children.length, 0);
-  assert.equal(get('dashboard').hidden, true);
-  const before = calls.length; timer();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls.length, before);
+  const current = () => {
+    const items = [], visit = item => { for (const child of item.children) { items.push(child); visit(child); } };
+    visit(get('node-list')); return items;
+  };
+  const rows = () => current().filter(item => item.tag === 'tbody').flatMap(body => body.children);
+  const buttons = label => current().filter(item => item.tag === 'button' && item.textContent === label);
+  return {
+    state, context, get, rows, buttons,
+    async start() { vm.runInContext(script, context); await flush(); },
+    async login() { get('token').value = 'a'.repeat(40); get('login-form').listeners.submit({preventDefault() {}}); await flush(); }
+  };
+}
+
+test('dashboard uses an HttpOnly session flow, restores on reload, paginates and groups agents', async () => {
+  const state = fixture({count: 501}), first = page(state);
+  await first.start();
+  assert.equal(first.get('dashboard').hidden, true);
+  await first.login();
+  assert.equal(first.get('token').value, '');
+  assert.equal(first.get('status').textContent, '');
+  assert.equal(first.get('agent-count').textContent, '501');
+  assert.equal(first.rows().length, 501);
+  assert.equal(first.rows()[0].children[0].textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(first.rows()[0].children[3].textContent, '/native/path');
+  assert.deepEqual(state.calls.filter(call => call.method === 'mesh.list_agents').map(call => call.params.offset), [0, 500]);
+  assert.equal(first.get('node-list').children.length, 1);
+  first.get('search').value = 'thread-500'; first.get('search').listeners.input();
+  assert.equal(first.rows().length, 1);
+  first.get('search').value = ''; first.get('search').listeners.input();
+  first.buttons('收起').at(-1).listeners.click();
+  assert.equal(first.get('node-list').children[0].children.length, 1);
+
+  const second = page(state); await second.start();
+  assert.equal(second.get('dashboard').hidden, false);
+  assert.equal(second.get('login-panel').hidden, true);
+  assert.equal(second.get('token').value, '');
+  assert.equal(state.calls.some(call => call.method === 'web.login'), false);
+  second.get('disconnect').listeners.click(); await flush();
+  assert.equal(state.cookie, false);
+  assert.equal(second.get('node-list').children.length, 0);
+  assert.equal(second.get('dashboard').hidden, true);
+  const before = state.calls.length; second.context.timer(); await flush();
+  assert.equal(state.calls.length, before);
+});
+
+test('agent and node buttons issue authenticated deletion RPCs and rerender containment', async () => {
+  const state = fixture({count: 1}), current = page(state);
+  await current.start(); await current.login();
+  assert.equal(current.rows().length, 1);
+  current.buttons('删除').at(-1).listeners.click(); await flush();
+  assert.equal(state.deletions[0].method, 'mesh.delete_agent');
+  assert.equal(state.deletions[0].params.session_id, 'thread-0');
+  assert.equal(current.get('agent-count').textContent, '0');
+  assert.equal(current.rows().length, 0);
+  assert.equal(current.get('node-list').children.length, 1);
+  current.buttons('删除节点').at(-1).listeners.click(); await flush();
+  assert.equal(state.deletions[1].method, 'mesh.delete_node');
+  assert.equal(state.deletions[1].params.node_id, 'node-1');
+  assert.equal(current.get('node-count').textContent, '0');
+  assert.equal(current.get('node-list').children.length, 0);
 });

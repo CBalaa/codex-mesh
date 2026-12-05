@@ -41,12 +41,25 @@ test('browser approval transmits hashes, privately stores node credential and co
   assert.equal(fs.readFileSync(path.join(f.root,'node.token'),'utf8').trim(),result.token);
   assert.equal(fs.statSync(path.join(f.root,'node.token')).mode&0o777,0o600);
   assert.equal(fs.existsSync(path.join(f.root,'enrollment.json')),false);
+  assert.equal(f.requests[0].body.node_name,'a100');
   assert.equal(f.requests[0].body.token_sha256,crypto.createHash('sha256').update(result.token).digest('hex'));
   assert.equal(f.requests[0].token,undefined);
   assert.equal(f.requests.filter(x=>x.url.endsWith('/complete')).length,1);
   assert.equal(opened[0],f.initial.verification_uri);
   assert.equal(logs.join('').includes(result.token),false);
   assert.equal(JSON.stringify(f.requests[0]).includes(result.token),false);
+}));
+
+test('browser enrollment defaults node display name to the machine hostname',async()=>fixture(async f=>{
+  f.setHandler(input=>{
+    if(input.url.endsWith('/start'))return f.initial;
+    if(input.url.endsWith('/poll'))return {status:'approved'};
+    if(input.url==='/v1/node/check')return {node_id:f.initial.node_id};
+    return {status:'completed'};
+  });
+  await browserEnrollment({...f,log:()=>{},openBrowser:()=>{}});
+  assert.equal(f.requests[0].body.node_name,os.hostname());
+  assert.equal(f.requests[0].body.hostname,os.hostname());
 }));
 
 test('interrupted authorization resumes same request and secret after approved Hub restart',async()=>fixture(async f=>{
