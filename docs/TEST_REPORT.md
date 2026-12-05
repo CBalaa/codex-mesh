@@ -1054,3 +1054,18 @@ The global and npx acceptance is against an unpublished local 0.4.0 tarball, not
 npm registry publication. Public production Hub/Caddy upgrade and external TLS
 browser admission are explicitly not tested. Self-reported host metadata is not
 cryptographic machine attestation; in-memory rate limits reset after Hub restart.
+
+
+## Publication verification — 0.4.0 (2026-12-05)
+
+Git `master` push and `v0.4.0` tag push succeeded. Public GitHub Release v0.4.0
+contains the Linux x86_64 GNU Hub executable and a separate SHA-256 checksum.
+The executable reports `codex-mesh 0.4.0`; source artifact SHA-256 is
+`3cf6a2c17d6aff3824ce2f8ccc9f3fd3837b91ce565b47c2bc1dc35708d38b8a`.
+
+npm publish succeeded as `@balababa/codex-mesh@0.4.0`; registry metadata
+reported package SHA1 `90e00d9f48bfd9569245ed2f26378f3c592f232f` and dist-tag
+`latest` 0.4.0. Fresh isolated global install and npx install/launch both returned
+`codex-mesh 0.4.0`. Existing full browser/model E2E evidence remains the final
+published tarball SHA-256 recorded in the preceding section. The public Hub was
+not upgraded; remote deployment remains operator-run.

@@ -642,3 +642,18 @@ together. Remaining limitations: metadata is self-reported, rate limits reset on
 Hub restart and are not distributed, Hub needs a verified TLS reverse proxy for
 public use, older 0.3 clients cannot use this enrollment path, and actual
 production-domain TLS/browser admission was not performed.
+
+
+## 2026-12-05 — 0.4.0 npm and server binary release published
+
+Pushed commit `2726e9703c05262ce0712ff32ecccb545f6dac29` to `origin/master` and
+annotated tag `v0.4.0`. GitHub Release v0.4.0 is public and includes the validated
+`codex-mesh-0.4.0-linux-x86_64-gnu` binary plus SHA-256 sidecar. Binary reports
+0.4.0 and dynamically requires glibc (target server `ld` glibc 2.36 meets the
+published Linux x86_64 GNU >=2.35 floor).
+
+Published `@balababa/codex-mesh@0.4.0` with npm dist-tag `latest`. Registry
+metadata confirms the package SHA1 `90e00d9f48bfd9569245ed2f26378f3c592f232f`.
+A fresh isolated global install and `npm exec --package=...@0.4.0` both report
+`codex-mesh 0.4.0`. GitHub Release asset verification and npm install were done
+without changing the running public Hub. No remote deployment occurred.

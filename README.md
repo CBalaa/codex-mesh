@@ -35,11 +35,10 @@ see [artifact exports](docs/ARTIFACTS.md).
 启动器和 Skill 使用同一版本。普通用户不需要 Rust、源码仓库或本地编译。
 支持 Linux x86_64、glibc >=2.35，Node.js >=24.19.0。
 
-包名为 **`@balababa/codex-mesh`**。npm 已发布版本为 **0.3.0**；0.4.0 本轮
-不发布，请使用匹配的本地产物，并先升级 Hub：
+包名为 **`@balababa/codex-mesh`**。npm 已发布 **0.4.0**；请先将 Hub 升级到匹配版本：
 
 ```sh
-npm install -g /absolute/path/balababa-codex-mesh-0.4.0.tgz
+npm install -g @balababa/codex-mesh@0.4.0
 codex-mesh setup
 codex-mesh doctor
 codex

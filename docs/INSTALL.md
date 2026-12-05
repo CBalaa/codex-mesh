@@ -5,9 +5,9 @@ Source release version: **0.4.0** (npm, Rust binary and Skill metadata).
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-Version 0.3.0 is published (registry metadata checked on 2026-12-05).
-Source 0.4.0 adds browser-authorized node onboarding and is not published in this
-change. Use its matching local tarball and upgrade the Hub deliberately first.
+Version 0.4.0 is published to npm and the matching Linux x86_64 GNU Hub binary
+is attached to GitHub Release v0.4.0 (verified on 2026-12-05). Upgrade the Hub
+deliberately before connecting 0.4.0 nodes.
 The unrelated unscoped `codex-mesh` package is not this implementation.
 
 ## Supported runtime
@@ -20,17 +20,16 @@ libgcc); consumers need no Rust/compiler/source tree. Ordinary Codex daemon
 0.173.x/0.174.x is the checked compatibility range; 0.174.0 is the real npm
 acceptance target. The daemon must already be running and normally authenticated.
 
-For this 0.4.0 build, install the matching local artifact:
+Install the published release:
 
 ```sh
-npm install -g /absolute/path/balababa-codex-mesh-0.4.0.tgz
+npm install -g @balababa/codex-mesh@0.4.0
 codex-mesh setup
 codex-mesh doctor
 ```
 
-After an explicitly authorized publication, the equivalent registry command is
-`npm install -g @balababa/codex-mesh@0.4.0`. This document does not assert that
-version is published.
+The x86_64 Hub binary is available from GitHub Release `v0.4.0`; verify it with
+the attached `.sha256` file before installing it on the server.
 
 Installation itself has no lifecycle hook, never joins a session and never
 starts/restarts a daemon. The package contains the original Rust executable,
