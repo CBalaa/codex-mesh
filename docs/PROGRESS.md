@@ -1,11 +1,11 @@
 # Progress
 
-Current scope, 2026-12-06: the 0.6.0 npm/GitHub release is published with isolated
+Current scope, 2026-12-06: preparing the user-authorized 0.7.0 npm/GitHub release
+with actual daemon interface probes and same-major Hub compatibility (Mesh
+protocol 1), including 0.x. The published baseline is 0.6.0, with isolated
 multi-account login, invitation-only registration, account management and a Pico
-official-template login page.
-Unreleased source changes now use actual daemon interface probes and same-major
-Hub compatibility (Mesh protocol 1), including 0.x. The published 0.6.0 client
-still has the previous compatibility gates; no new release is implied.
+official-template login page. Publication results will be recorded separately;
+the older 0.6.0 client retains its previous compatibility gates.
 The standalone `codex-mesh tui` launcher remains
 removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
 routing infrastructure are retained. Earlier dated entries are historical
@@ -1084,3 +1084,44 @@ No upstream patches, installed daily Codex/Skill/MCP, production Hub, remote Nod
 publication or push were changed. A future npm client release is still required
 to deliver this policy to users; minor client upgrades then need only local
 setup/doctor, not a matching Hub upgrade. Exact hashes are in TEST_REPORT.md.
+
+
+## 2026-12-06 — 0.7.0 release candidate verified
+
+The user authorized npm and GitHub Release publication. Live npm metadata and
+GitHub tags/releases confirmed 0.6.0 was the published baseline and 0.7.0 was
+unused. Raised npm/Rust/lockfile/Skill metadata and active installation examples
+to 0.7.0. Historical evidence and intentional compatibility fixtures retain their
+original versions. This release introduces the compatibility policy implemented
+in `dd0a584`; it does not require a compatible Hub upgrade.
+
+The exact 0.7.0 release binary and 14-file npm tarball passed formatter,
+warning-denied workspace/all-target Clippy, **60 Rust tests / 1 opt-in ignored**,
+**26 npm tests**, Python harness syntax, package publication dry-run, manifest
+consistency and whitespace checks. The existing owning 0.174.0 daemon passed
+**10/10** actual interface probes without session access or inference.
+
+Two separate packaged acceptance runs passed with real models (`mock_model=false`):
+
+- **50/50** against the unchanged real **0.5.1 Hub**. Global/npx, systemd/process
+  Nodes, setup/doctor/repair, manager-only access, genuine MCP join/query/send,
+  automatic wake/result 899/inbox/leave and empty final Hub membership passed.
+  Live Hub version checks before and after setup confirm no Hub replacement.
+- **62/62** against the new **0.7.0 Hub**, adding real Chromium browser approval,
+  saved-Token HTTP 401 reauthorization, credential rotation, Node UUID validation
+  and all of the genuine model/Node lifecycle checks above. Browser subchecks
+  also passed. One test-owned daemon graceful stop timed out; ownership was
+  verified before terminating only its fixture daemon/children. Other fixtures
+  and unique systemd services were cleaned up.
+
+Evidence: `.mesh/compatibility/npm-070-hub-051.json`,
+`.mesh/release-070/npm-070-hub-070-browser.json` and
+`.mesh/release-070/daemon-0174.json` (private, ignored). Executable SHA-256:
+`3293c30528418fbede3074fe0ecae2beb0ac5e68b192c69991268426eefc0c90`.
+Tarball SHA-256:
+`881996a0c6dc663fd7c37cb0a96182053e8f17d551d1721dc70e68184aa9d2fb`.
+
+Both runs use two logical Nodes on one host, not new cross-machine acceptance.
+No new Docker build, public TLS, additional platform, future daemon or major
+Hub integration is claimed. No installed daily Codex/Mesh, production Hub or
+remote Node was upgraded. Publication verification follows separately.

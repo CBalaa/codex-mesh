@@ -1,4 +1,4 @@
-# Host setup for packaged Mesh 0.6.0
+# Host setup for packaged Mesh 0.7.0
 
 The Skill supplies instructions; MCP performs actions; a persistent local Node
 receives messages and wakes explicitly enrolled native sessions. Installing or
@@ -29,12 +29,11 @@ Use `codex-mesh setup --help` for interactive, managed service and isolation
 options. Default setup uses a systemd user service and installs a stable binary;
 no daemon restart or replacement is needed. Never pass token values as arguments.
 Hub access uses authenticated SSH loopback forwarding until verified TLS exists.
-Source setup/doctor probe the daemon's required native interfaces rather than
+Starting with client 0.7.0, setup/doctor probe the daemon's required native interfaces rather than
 gating on its version. Legacy version-skip flags cannot bypass interface checks.
 Hub compatibility uses the same major version and Mesh protocol, including 0.x;
 minor/patch client upgrades do not require a Hub upgrade. New Hub features still
-require server support. These policy changes await a client release; published
-0.6.0 retains the previous checks.
+require server support. The older 0.6.0 client retains the previous checks.
 
 MCP registration and Skill installation are per host/client. A newly opened
 ordinary Codex session can discover them; an already loaded client may need its
@@ -42,7 +41,7 @@ supported reload or a new session. Do not call mesh_join merely to diagnose an
 installation. Doctor checks readiness without inference or enrollment.
 
 For an npm/npx MCP entry, first complete host setup, then use the exact authorized
-package version with `npx --yes --package=<package>@0.6.0 codex-mesh mcp --socket
+package version with `npx --yes --package=<package>@0.7.0 codex-mesh mcp --socket
 /private/mesh/mcp.sock`. The Node remains in stable managed storage. The package
 name is `@balababa/codex-mesh` under the maintainer personal scope; registry
 installation requires publication of that version. Do not install the unrelated unscoped `codex-mesh` package.

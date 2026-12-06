@@ -410,11 +410,11 @@ are generic and rate-limited. Web sessions are opaque and account-bound. Activat
 metadata/decision requires a session or compatible client credential; first
 approval binds the enrollment to that account. CLI poll/complete/cancel still use
 the independent claim secret and do not accept a browser password. The Mesh
-protocol version remains 1. Source clients admit Hub releases with the same major
+protocol version remains 1. Clients starting at 0.7.0 admit Hub releases with the same major
 version and protocol, including all 0.x minor/patch releases; release equality is
 not required. This compatibility rule applies to setup, browser grant validation
 and doctor, including management-only installations. Local binary/Skill/Node
-release checks remain exact. Published 0.6.0 predates this source change.
+release checks remain exact. The older 0.6.0 client predates this policy change.
 
 
 ## Invitation registration

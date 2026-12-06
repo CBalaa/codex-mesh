@@ -25,7 +25,7 @@ test('management configuration stays separate and explicit overrides win',()=>{
 });
 test('package has no install hook/dependencies that compile or fetch binaries',()=>{
   const p=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url)));
-  assert.equal(p.version,'0.6.0');assert.equal(p.scripts.install,undefined);assert.equal(p.scripts.postinstall,undefined);assert.equal(p.dependencies,undefined);
+  assert.equal(p.version,'0.7.0');assert.equal(p.scripts.install,undefined);assert.equal(p.scripts.postinstall,undefined);assert.equal(p.dependencies,undefined);
 });
 
 test('doctor authenticates directly even when Node environment proxies are enabled',async()=>{

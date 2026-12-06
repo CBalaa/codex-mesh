@@ -169,8 +169,8 @@ using its version as a compatibility gate. They reuse the Rust App Server
 transport and send invalid typed parameters, never accessing session state or
 starting inference. Unknown methods are unsupported; ambiguous probe results
 fail as unverified. Local package/binary/Skill/Node consistency remains exact.
-These are unreleased source changes; the published 0.6.0 client retains its old
-checks. No public deployment, publication or
+These compatibility changes start with client 0.7.0; the older 0.6.0 client
+retains its previous checks. No public deployment, publication or
 ordinary daemon restart is an implicit part of upgrading packages.
 
 

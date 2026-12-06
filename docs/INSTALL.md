@@ -1,19 +1,20 @@
 # npm installation and ordinary Codex setup
 
-Current npm and source release: **0.6.0**.
+This guide covers npm and source release **0.7.0**.
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-Version 0.6.0 is published to npm and the matching Linux x86_64 GNU Hub binary
-is attached to GitHub Release v0.6.0 (verified on 2026-12-06).
+The npm package and matching Linux x86_64 GNU Hub binary are distributed as
+version 0.7.0 and GitHub Release v0.7.0 respectively.
 The unrelated unscoped `codex-mesh` package is not this implementation.
 
-The compatibility changes described here are currently unreleased source changes.
-Published 0.6.0 still uses its historical daemon-version allowlist and exact
-Hub/package release check. The next client release uses actual daemon interface
-probes and accepts Hub releases with the same major version and Mesh protocol.
-This rule explicitly includes 0.x releases; a 0.6 client can use a 0.5.1 Hub.
+Starting with client 0.7.0, setup/doctor use actual daemon interface probes and
+accept Hub releases with the same major version and Mesh protocol. This rule
+explicitly includes 0.x releases; a 0.7.0 client can use a 0.5.1 Hub without a
+server upgrade. Published 0.6.0 retains its historical daemon-version allowlist
+and exact Hub/package release check. New server features still require a Hub
+that implements them.
 
 ## 0.6.0 multi-account and invitation registration
 
@@ -61,12 +62,12 @@ actual required interfaces; daemon version strings do not determine admission.
 Install the published release:
 
 ```sh
-npm install -g @balababa/codex-mesh@0.6.0
+npm install -g @balababa/codex-mesh@0.7.0
 codex-mesh setup
 codex-mesh doctor
 ```
 
-The x86_64 Hub binary is available from GitHub Release `v0.6.0`; verify it with
+The x86_64 Hub binary is available from GitHub Release `v0.7.0`; verify it with
 the attached `.sha256` file before installing it on the server.
 
 Installation itself has no lifecycle hook, never joins a session and never
@@ -208,7 +209,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.6.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.7.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 

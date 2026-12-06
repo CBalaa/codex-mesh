@@ -1,8 +1,11 @@
 # Measured test report
 
-Current scope, **2026-12-06**: the 0.6.0 npm/GitHub release adds multi-account
-isolation, password login and invitation-only registration; the final dated
-sections record acceptance and publication verification. The published baseline remains 0.5.1. The standalone management TUI
+Current scope, **2026-12-06**: preparing the user-authorized 0.7.0 npm/GitHub
+release with daemon interface probes and same-major Hub compatibility (protocol
+1, including 0.x). The published baseline is 0.6.0, which adds multi-account
+isolation, password login and invitation-only registration. The final dated
+sections distinguish source acceptance, release acceptance and publication
+verification. The standalone management TUI
 launcher remains removed; Hub/web, Node, ordinary Codex MCP/Skill and native
 routing infrastructure remain. Earlier TUI runs are historical evidence and do
 not describe current command availability.
@@ -1665,3 +1668,70 @@ certify every field, event or execution semantic. No installed daily configurati
 production service, remote Node, upstream source/patch, registry or Git remote
 was modified. Tests/evidence/credentials/build outputs remain ignored; a future
 npm release is needed before registry users receive the source policy.
+
+
+## 2026-12-06 — exact 0.7.0 publication candidate
+
+The user authorized publication. Release scope is the daemon-interface and
+same-major Hub policy from `dd0a584`, coherent 0.7.0 metadata and documentation.
+Hub protocol remains 1. Local binary/Skill/Node release equality remains exact.
+The environment remains Ubuntu 22.04 x86_64, glibc 2.35, Rust/Cargo 1.95.0,
+Node 24.19.0, npm 11.17.0 and native CLI/daemon 0.174.0.
+
+| Check on exact 0.7.0 candidate | Measured result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Passed |
+| `cargo test --locked --workspace` | **60 passed, 1 opt-in ignored** |
+| `cargo build --release --locked` | Passed, `codex-mesh 0.7.0` |
+| `npm test` | **26 passed** |
+| Python harness syntax and `git diff --check` | Passed |
+| Owning daemon interface probe | **10/10 passed**; no sessions/inference |
+| Package manifest, staged binary and Skill | All 0.7.0; SHA-256 matches release executable; 14 allowlisted files |
+| `npm publish ... --dry-run --access public --tag latest --json` | Passed; no actual publication implied |
+| Exact tarball against unchanged real 0.5.1 Hub | **50/50 passed**, real model, `mock_model=false` |
+| Exact tarball against new 0.7.0 Hub with browser enrollment | **62/62 passed**, real Chromium and model, `mock_model=false` |
+
+The old-Hub run is recorded at `.mesh/compatibility/npm-070-hub-051.json`:
+
+```sh
+.mesh/venv/bin/python scripts/probe-npm-install.py \
+  --tarball artifacts/npm/balababa-codex-mesh-0.7.0.tgz \
+  --hub-binary .mesh/compatibility/hub-0.5.1 \
+  --evidence .mesh/compatibility/npm-070-hub-051.json --systemd
+```
+
+The current-Hub run uses `--browser-enrollment --systemd`, with evidence at
+`.mesh/release-070/npm-070-hub-070-browser.json`. It reuses an existing isolated
+Playwright module (1.64.0-alpha-1789764292000) and installed Chromium. Both runs
+verify independent global/npx installation, systemd/process Nodes, readiness,
+repeat/repair, Skill/MCP discovery, manager-only checks and genuine model
+join/query/send/automatic wake/result **899**/inbox/leave. Setup/doctor leave
+membership empty. Enrolled setup changes are deferred. Unsafe credentials and
+pending installation state fail doctor and repair succeeds. Old-Hub checks
+confirm the selected binary/live version remains 0.5.1 throughout. Current-Hub
+checks add actual browser authorization/reauthorization, preserved declined
+credentials, newly bound Node identity and explicit mismatch rejection.
+
+Exact release artifacts:
+
+- Executable SHA-256:
+  `3293c30528418fbede3074fe0ecae2beb0ac5e68b192c69991268426eefc0c90`.
+- npm tarball SHA-256:
+  `881996a0c6dc663fd7c37cb0a96182053e8f17d551d1721dc70e68184aa9d2fb`.
+- npm tarball SHA-1: `55d4f5e5843a4eaf3f7256269f79964b95fc7d45`.
+- npm integrity:
+  `sha512-60QwAryDviIcAqoBdXJavymTkIXlPPYGSOiFZa9SB5StQUzS/eHeL+ikKW/ihTPeOpN8mq5cTRxji1Y4JW4Gog==`.
+- Unchanged old-Hub executable SHA-256:
+  `4cb6a9456342720ef4200a06a20ed2525ee5eeab996797e85de643d7ee01cb28`.
+
+Old-Hub fixtures stopped without cleanup notes. One current-Hub fixture daemon
+graceful stop timed out; the harness verified its start identity and test
+CODEX_HOME before terminating only that daemon/children, retaining the note.
+Other fixture daemons, Hubs, Node processes and unique systemd units were cleaned
+up. Daily services were not upgraded. Evidence and credentials remain ignored.
+
+Limits: two logical Nodes on one host, no new cross-machine/public-TLS acceptance,
+Docker build, additional platform or actual future/older-daemon model run.
+Method recognition does not certify all execution semantics. Prior evidence
+remains historical. Registry/GitHub publication will be verified separately.

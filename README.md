@@ -45,7 +45,7 @@ Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加�
 docker compose up -d --build
 
 # 客户端：每台已装 Codex 的机器
-npm install -g @balababa/codex-mesh@0.6.0
+npm install -g @balababa/codex-mesh@0.7.0
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -66,12 +66,12 @@ codex
 ### 1. 安装
 
 ```sh
-npm install -g @balababa/codex-mesh@0.6.0
+npm install -g @balababa/codex-mesh@0.7.0
 ```
 
 包内含预编译 Rust 二进制、启动器和 Skill。npm 包名是 `@balababa/codex-mesh`，命令是 `codex-mesh`。
 
-> 无关的同名未限定包 `codex-mesh` 不是本项目。仓库待发布的兼容策略要求 Hub 与客户端的**大版本号相同**且 Mesh 协议兼容（当前为 1），包括 `0.x`：例如客户端 `0.6.0` 可以连接 Hub `0.5.1`，无需跟随每次 npm 更新升级 Hub。已发布的 `0.6.0` 包仍使用旧的精确版本检查。
+> 无关的同名未限定包 `codex-mesh` 不是本项目。从客户端 `0.7.0` 起，Hub 与客户端的**大版本号相同**且 Mesh 协议兼容（当前为 1）即可，包括 `0.x`：例如客户端 `0.7.0` 可以连接 Hub `0.5.1`，无需跟随每次 npm 更新升级 Hub。setup/doctor 检查实际 daemon 接口，不再用 daemon 版本白名单代替能力检测；本机安装包、二进制、Skill 和托管 Node 仍须版本一致。
 
 ### 2. 运行 setup，浏览器授权本机
 
@@ -175,7 +175,7 @@ Hub 是**纯基础设施**：不需要安装 Codex、不需要登录模型、不
 
 ### 方式一：Docker Compose（推荐）
 
-Docker 配置随 GitHub 源码 Release 分发，不包含在 npm 运行包内。先获取要部署的 Hub Release 对应的源码标签（以下以 `v0.6.0` 为例），再执行以下命令；按待发布的兼容策略，它不必与客户端的小版本完全相同。
+Docker 配置随 GitHub 源码 Release 分发，不包含在 npm 运行包内。先获取要部署的 Hub Release 对应的源码标签（以下以 `v0.7.0` 为例），再执行以下命令；它不必与客户端的小版本完全相同。
 
 Hub 强制只监听 loopback。容器方案让 Hub 监听容器内 `127.0.0.1:9010`，由共享网络命名空间的 Caddy 终止 TLS 并对外提供 80/443。**Hub 的 9010 端口不发布到宿主机。**
 
