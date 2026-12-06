@@ -40,7 +40,8 @@ messages. Restart recovery must consult durable native state before replaying a
 turn; uncertain outcomes require reconciliation rather than duplicate execution.
 
 MVP security boundary: trusted operators and separately authenticated peer Nodes.
-Remote creates are bounded and restricted to canonical destination directories;
+Remote creates are bounded and restricted to canonical destination directories
+derived from explicitly joined native-session cwd grants, not setup allowlists;
 no permission mutation or deletion by Agent tools. Credentials reside in mode-0600
 runtime files and are never logged or copied from Codex authentication storage.
 
@@ -91,6 +92,13 @@ Setup validates the selected Node credential before service changes. Management
 credentials live in a separate saved configuration, used only by operator tools.
 Changed setup stops a managed Node only when its enrolled/active counts are zero;
 unchanged setup retains the process. No npm install hook restarts anything.
+Setup has no project-directory prompt or manual directory configuration. Node
+persists canonical per-session project grants, uses only currently joined grants
+for file/create requests, and restores legacy membership scopes from native
+metadata for those explicit IDs only. No joined session means no remote project
+access. Leaving/archiving revokes that session's contribution; native sandbox and
+approval validation remains unchanged. A Node advertises the informational
+`project_scope: enrolled_session_cwd` capability rather than a configured list.
 
 ## Hub web management
 

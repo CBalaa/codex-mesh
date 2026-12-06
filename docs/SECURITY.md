@@ -88,9 +88,16 @@ without implementing a new chat UI. The `local` CLI path never contacts Hub.
 
 ## Authorization and execution
 
-Destination Nodes canonicalize configured workspace roots and requested cwd,
-runtime roots and native filesystem paths. Absolute existing paths must stay
-under a canonical allowlist root; existing traversal/symlink escapes are rejected.
+Destination Nodes derive project roots from explicitly joined native sessions,
+not setup-supplied directory lists. A join verifies the owning native thread and
+pins its canonical cwd locally; leaving/archiving removes that session's scope.
+Existing saved membership without a scope is restored only from those known
+native IDs, without reading turns or enumerating private sessions. Missing or
+invalid cwd fails closed. Setup never defaults access to home, cwd or `/`.
+Requested cwd, runtime roots and native filesystem paths must stay under a
+currently joined canonical project root; traversal/symlink escapes and replacement
+of a pinned root by a different symlink target are rejected. A new Node has no
+remote file/create access until an ordinary native session explicitly joins.
 Raw native filesystem access is currently limited to read-file, read-directory
 and metadata; writes, removal, copy and watching are disabled. This does not yet
 claim descriptor-based protection against concurrent hostile path replacement.

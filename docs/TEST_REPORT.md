@@ -1929,3 +1929,82 @@ rollback rehearsal remains separate evidence. No new application code changed;
 the immediately preceding formatter/Clippy/**60 passed, 1 ignored** workspace
 regression remains the source baseline. The deployment is complete; do not rerun
 the one-shot updater against the already replaced old container.
+
+## 2026-12-06 — session-derived project scope, unpublished source
+
+Scope: remove setup's manual project-directory option/prompt/checks, including
+obsolete saved directories, while deriving destination filesystem/create bounds
+from explicitly joined native-session canonical cwd. Preserve native sandbox and
+approval restrictions, read-only filesystem routes and the existing upgrade
+guard. This source snapshot is not the published npm 0.7.0 package, even though
+version metadata has not yet been bumped. No Hub code/protocol changes are needed.
+
+| Check | Measured result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Passed |
+| `cargo test --locked --workspace` | **67 passed, 1 opt-in ignored** |
+| `npm test` | **28 passed** |
+| `cargo build --release --locked` | Passed, unreleased source with 0.7.0 metadata |
+| Python probe syntax, JavaScript syntax, `git diff --check` | Passed |
+| Real isolated packaged native/MCP/browser acceptance | **72/72 passed**, real model, `mock_model=false` |
+
+Seven added Rust tests cover joined-only grants/revocation, missing legacy scope
+selection, shared-project deduplication/last-member revocation, explicit rejoin,
+invalid cwd, replaced-root symlinks, no empty-scope home fallback, and ignoring
+obsolete Node config directories. Existing native policy tests still reject
+unrestricted sandbox/network/config overrides, filesystem writes and outside
+reads. Two npm tests cover help and early rejection of removed `--allow-dir`.
+
+Private logs/evidence and the unpublished candidate remain under ignored
+`.mesh/project-scope/`. The first probe attempt used system Python without
+`websockets` and failed before startup. A second run passed **23** checks before
+the optional browser harness failed to locate Playwright; its evidence is
+retained as `npm-integration-browser-no-module.json`. The full retry uses the
+existing `.mesh/venv` and cached Playwright module, without installing/updating
+dependencies. No production service or ordinary daily daemon is restarted.
+
+The successful final run is recorded at `.mesh/project-scope/npm-integration.json`.
+It uses the fresh candidate tarball with SHA-256
+`e4da74f08f40e0ceeeef86965db3b94ce347cbbb32af774b6ddc62fb70af322d`, whose
+release binary SHA-256 is
+`3985a43764c695e113a45ac851f1cf0c446b3b899f0bb7a72df582a6d4c48752`.
+Reproduce with the existing cached browser package:
+
+```sh
+CODEX_MESH_PLAYWRIGHT_MODULE=/home/chh/.npm/_npx/31e32ef8478fbf80/node_modules/playwright \
+  .mesh/venv/bin/python scripts/probe-npm-install.py \
+  --tarball .mesh/project-scope/candidate.tgz \
+  --evidence .mesh/project-scope/npm-integration-repeat.json \
+  --systemd --browser-enrollment
+```
+
+The run tests global/npx installation, systemd/process Nodes, actual isolated
+owning-daemon interface probes and real Chromium authorization/reauthorization.
+Both setups generate no manual project directories; interactive repeat has no
+directory prompt. Setup/doctor leave membership empty. Before explicit join,
+remote fixture reads fail. After the real model joins through installed MCP,
+its canonical cwd fixture is readable, another project and a symlink escape are
+rejected. Injecting an obsolete nonexistent `installation.allowed` entry does not
+trigger validation, resave that entry or restart an unchanged enrolled Node.
+Changed setup remains deferred while enrolled.
+
+Two genuine native sessions exchange a task through MCP and automatic native
+wake, return **899**, and are listed through authenticated saved management.
+An outside-project remote create fails; an inside-project create yields a new
+actual native Thread ID and matching cwd. The test explicitly leaves that child.
+After the original sessions leave, a former-project read is rejected and the
+Hub has no joined fixture members. Permission/pending-installation doctor repair
+and the unchanged Hub version also pass. Both isolated daemons, fixture Nodes
+and Hub are cleaned up with no cleanup warnings.
+
+Limits: all new integration checks ran locally on two isolated test Nodes, not
+on separate physical machines or ld. Legacy joined-record restoration after
+Node restart and archive/unarchive scope transitions were not separately run
+end to end; the missing-ID selection and membership filter have unit coverage.
+The historical two-machine capability assertion is updated to the new descriptor
+but that older multi-machine probe was not rerun. Native policy regression does
+not establish every upstream sandbox semantic. The exact published 0.7.0 archive
+was preserved/restored with SHA-256
+`881996a0c6dc663fd7c37cb0a96182053e8f17d551d1721dc70e68184aa9d2fb`;
+this candidate was not published or installed into daily/production services.

@@ -140,7 +140,7 @@ The remote machine can then use:
 
 ```sh
 codex-mesh setup --non-interactive --hub https://mesh.example.com \
-  --node-token-file /private/laptop.token --allow-dir /absolute/project
+  --node-token-file /private/laptop.token
 codex-mesh doctor
 ```
 

@@ -37,7 +37,6 @@ pub struct NodeConfig {
     /// Explicit directory containing only operator-published small artifacts.
     #[serde(default)]
     pub artifact_export_dir: Option<PathBuf>,
-    pub allowed_directories: Vec<PathBuf>,
     #[serde(default = "default_max_agents")]
     pub max_agents: usize,
     #[serde(default)]
@@ -131,7 +130,7 @@ fn task_status(status: &Value) -> &'static str {
     }
 }
 
-fn allowed_path(config: &NodeConfig, input: &str, directory: bool) -> Result<PathBuf> {
+fn allowed_path(roots: &[PathBuf], input: &str, directory: bool) -> Result<PathBuf> {
     let path = Path::new(input);
     ensure!(path.is_absolute(), "path must be absolute");
     let canonical = std::fs::canonicalize(path).context("path must exist")?;
@@ -140,18 +139,17 @@ fn allowed_path(config: &NodeConfig, input: &str, directory: bool) -> Result<Pat
         "working directory is not a directory"
     );
     ensure!(
-        config
-            .allowed_directories
-            .iter()
-            .filter_map(|p| std::fs::canonicalize(p).ok())
-            .any(|root| canonical.starts_with(root)),
-        "path outside canonical directory allowlist"
+        roots.iter().any(
+            |root| std::fs::canonicalize(root).is_ok_and(|current| current == *root)
+                && canonical.starts_with(root)
+        ),
+        "path outside explicitly joined session projects; join a native session in that project first"
     );
     Ok(canonical)
 }
 
 /// Apply the same destination policy to starts, resumes, forks, settings and turns.
-fn validate_native_params(config: &NodeConfig, method: &str, p: &mut Value) -> Result<()> {
+fn validate_native_params(project_roots: &[PathBuf], method: &str, p: &mut Value) -> Result<()> {
     if let Some(sandbox) = p.get("sandbox").filter(|v| !v.is_null()) {
         ensure!(
             matches!(sandbox.as_str(), Some("read-only" | "workspace-write")),
@@ -173,7 +171,7 @@ fn validate_native_params(config: &NodeConfig, method: &str, p: &mut Value) -> R
                 .context("writableRoots must be an array")?
             {
                 *root = json!(allowed_path(
-                    config,
+                    project_roots,
                     root.as_str().context("writable root must be a string")?,
                     true
                 )?);
@@ -210,7 +208,7 @@ fn validate_native_params(config: &NodeConfig, method: &str, p: &mut Value) -> R
     }
     if let Some(cwd) = p.get_mut("cwd").filter(|v| !v.is_null()) {
         *cwd = json!(allowed_path(
-            config,
+            project_roots,
             cwd.as_str().context("cwd must be a string")?,
             true
         )?);
@@ -221,7 +219,7 @@ fn validate_native_params(config: &NodeConfig, method: &str, p: &mut Value) -> R
             .context("runtimeWorkspaceRoots must be an array")?
         {
             *root = json!(allowed_path(
-                config,
+                project_roots,
                 root.as_str().context("workspace root must be a string")?,
                 true
             )?);
@@ -248,7 +246,7 @@ fn validate_native_params(config: &NodeConfig, method: &str, p: &mut Value) -> R
         let path = p["path"]
             .as_str()
             .context("filesystem request requires path")?;
-        p["path"] = json!(allowed_path(config, path, false)?);
+        p["path"] = json!(allowed_path(project_roots, path, false)?);
     }
     Ok(())
 }
@@ -330,6 +328,7 @@ struct Node {
     turn_admission: tokio::sync::Mutex<()>,
 }
 
+mod projects;
 mod stock;
 
 impl Node {
@@ -554,6 +553,9 @@ impl Node {
             )?;
             agent
         };
+        if !archived {
+            self.restore_projects().await?;
+        }
         self.publish(agent).await?;
         Ok(())
     }
@@ -640,7 +642,35 @@ impl Node {
     }
 
     fn directory(&self, input: &str) -> Result<PathBuf> {
-        allowed_path(&self.config, input, true)
+        allowed_path(&projects::roots(&self.db.lock().unwrap())?, input, true)
+    }
+
+    fn grant_project(&self, id: &str, cwd: &str) -> Result<()> {
+        projects::grant(&self.db.lock().unwrap(), id, cwd)
+    }
+
+    async fn restore_projects(&self) -> Result<()> {
+        let missing = projects::missing(&self.db.lock().unwrap())?;
+        for id in missing {
+            let result = async {
+                let read = self
+                    .app
+                    .call("thread/read", json!({"threadId":id,"includeTurns":false}))
+                    .await?;
+                ensure!(read["thread"]["id"] == id, "native thread identity changed");
+                self.grant_project(
+                    &id,
+                    read["thread"]["cwd"]
+                        .as_str()
+                        .context("native session cwd missing")?,
+                )
+            }
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(session_id=%id,%error,"joined project scope unavailable; explicit rejoin required");
+            }
+        }
+        Ok(())
     }
 
     async fn list_known_threads(&self, p: &Value) -> Result<Value> {
@@ -758,7 +788,8 @@ impl Node {
             self.replay_approvals(None).await?;
             return Ok(Value::Null);
         }
-        validate_native_params(&self.config, method, &mut p)?;
+        let roots = projects::roots(&self.db.lock().unwrap())?;
+        validate_native_params(&roots, method, &mut p)?;
         if method == "thread/list" {
             return self.list_known_threads(&p).await;
         }
@@ -787,12 +818,22 @@ impl Node {
             if let Some(cwd) = p.get("cwd").and_then(Value::as_str) {
                 self.directory(cwd)?;
             } else if method == "thread/start" {
-                p["cwd"] = json!(
-                    self.config
-                        .allowed_directories
-                        .first()
-                        .context("no allowed directories")?
-                );
+                p["cwd"] = json!(roots.first().context(
+                    "join a native session on this Node before creating a remote session"
+                )?);
+            } else if method == "thread/fork" {
+                let read = self
+                    .app
+                    .call(
+                        "thread/read",
+                        json!({"threadId":p["threadId"],"includeTurns":false}),
+                    )
+                    .await?;
+                self.directory(
+                    read["thread"]["cwd"]
+                        .as_str()
+                        .context("native session cwd missing")?,
+                )?;
             }
             ensure!(
                 self.db
@@ -818,6 +859,10 @@ impl Node {
                 append_mesh_policy(&mut p);
             }
             let result = self.app.call(method, p).await?;
+            let cwd = result["thread"]["cwd"]
+                .as_str()
+                .context("native session cwd missing")?;
+            self.directory(cwd)?;
             let agent = self.remember(&result["thread"], &result, enroll_new)?;
             if method == "thread/start" {
                 self.mark_mesh_policy(
@@ -827,6 +872,12 @@ impl Node {
                 )?;
             }
             if enroll_new {
+                self.grant_project(
+                    result["thread"]["id"]
+                        .as_str()
+                        .context("native ID missing")?,
+                    cwd,
+                )?;
                 self.publish(agent).await?;
             }
             return Ok(result);
@@ -1003,7 +1054,7 @@ impl Node {
                     .app
                     .call("thread/read", json!({"threadId":id,"includeTurns":false}))
                     .await?;
-                self.directory(
+                projects::directory(
                     result["thread"]["cwd"]
                         .as_str()
                         .context("native session cwd missing")?,
@@ -1014,7 +1065,17 @@ impl Node {
                     .app
                     .call("thread/resume", json!({"threadId":id,"excludeTurns":true}))
                     .await?;
+                ensure!(
+                    subscribed["thread"]["id"] == id,
+                    "native thread identity changed"
+                );
                 self.remember(&subscribed["thread"], &subscribed, true)?;
+                self.grant_project(
+                    id,
+                    subscribed["thread"]["cwd"]
+                        .as_str()
+                        .context("native session cwd missing")?,
+                )?;
                 if self.app.initialization()["meshCapabilities"]
                     .as_array()
                     .is_some_and(|caps| caps.iter().any(|cap| cap == "existing_session_mesh_tools"))
@@ -1152,12 +1213,23 @@ impl Node {
             args["config"] = json!({"model_reasoning_effort":effort});
         }
         let result = self.app.call("thread/start", args).await?;
+        self.directory(
+            result["thread"]["cwd"]
+                .as_str()
+                .context("native session cwd missing")?,
+        )?;
         let id = result["thread"]["id"]
             .as_str()
             .context("missing native ID")?;
         let gate = self.thread_gate(id).await;
         let _thread_guard = gate.lock().await;
         self.remember(&result["thread"], &result, true)?;
+        self.grant_project(
+            id,
+            result["thread"]["cwd"]
+                .as_str()
+                .context("native session cwd missing")?,
+        )?;
         self.mark_mesh_policy(id)?;
         self.db.lock().unwrap().execute(
             "UPDATE creates SET session_id=?2 WHERE request_id=?1",
@@ -1629,15 +1701,11 @@ fn tools() -> Value {
 }
 
 pub async fn run(config_path: PathBuf) -> Result<()> {
-    let mut config: NodeConfig = serde_json::from_slice(&std::fs::read(config_path)?)?;
+    let config: NodeConfig = serde_json::from_slice(&std::fs::read(config_path)?)?;
     Uuid::parse_str(&config.node_id).context("Node ID must be persistent UUID")?;
     ensure!(
         !config.node_name.is_empty() && config.node_name.len() <= 128,
         "invalid node name"
-    );
-    ensure!(
-        !config.allowed_directories.is_empty(),
-        "Node requires directory allowlist"
     );
     ensure!(
         (1..=1000).contains(&config.max_agents),
@@ -1658,16 +1726,6 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
                 && !tag.chars().any(char::is_control)),
         "capability tags exceed size bounds"
     );
-    config.allowed_directories = config
-        .allowed_directories
-        .iter()
-        .map(|path| {
-            ensure!(path.is_absolute(), "allowlist roots must be absolute");
-            let canonical = std::fs::canonicalize(path)?;
-            ensure!(canonical.is_dir(), "allowlist root must be a directory");
-            Ok(canonical)
-        })
-        .collect::<Result<_>>()?;
     ensure!(
         !config.stock_message_input || config.app_server_endpoint.is_some(),
         "stock message input requires explicit attachment to the owning native App Server"
@@ -1713,6 +1771,7 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
             )?;
         }
     }
+    projects::initialize(&db)?;
     let (app, mut requests) = match &config.app_server_endpoint {
         Some(endpoint) => {
             AppServer::connect(endpoint, config.app_server_token_file.as_deref()).await?
@@ -1727,7 +1786,6 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         &app,
         &config.codex,
         &config.capability_tags,
-        &config.allowed_directories,
         config.max_agents,
         config.max_concurrent_turns,
     )
@@ -1746,6 +1804,7 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         capabilities,
         turn_admission: Default::default(),
     });
+    node.restore_projects().await?;
     if let Some(path) = &node.config.local_mcp_socket {
         #[cfg(unix)]
         node.clone().start_local_mcp(path).await?;
@@ -2154,36 +2213,17 @@ mod tests {
         }
     }
 
-    fn policy_fixture() -> (PathBuf, NodeConfig) {
+    fn policy_fixture() -> (PathBuf, Vec<PathBuf>) {
         let root = std::env::temp_dir().join(format!("codex-mesh-policy-{}", Uuid::new_v4()));
         std::fs::create_dir_all(root.join("allowed")).unwrap();
         std::fs::create_dir_all(root.join("outside")).unwrap();
-        let config = NodeConfig {
-            node_id: Uuid::new_v4().to_string(),
-            node_name: "test".into(),
-            hub_url: "ws://127.0.0.1:9010".into(),
-            token_file: root.join("unused.token"),
-            state_dir: root.join("state"),
-            codex: "codex".into(),
-            app_server_endpoint: None,
-            app_server_token_file: None,
-            enable_existing_session_tools: false,
-            stock_message_input: false,
-            local_mcp_socket: None,
-            artifact_export_dir: None,
-            allowed_directories: vec![root.join("allowed")],
-            max_agents: 16,
-            auto_wake: false,
-            max_auto_wakes: 4,
-            capability_tags: vec![],
-            max_concurrent_turns: 4,
-        };
-        (root, config)
+        let roots = vec![root.join("allowed")];
+        (root, roots)
     }
 
     #[test]
     fn native_permission_overrides_are_checked_for_every_operation() {
-        let (root, config) = policy_fixture();
+        let (root, roots) = policy_fixture();
         for method in [
             "thread/start",
             "thread/resume",
@@ -2201,19 +2241,19 @@ mod tests {
                 json!({"cwd":root.join("outside")}),
             ] {
                 assert!(
-                    validate_native_params(&config, method, &mut params).is_err(),
+                    validate_native_params(&roots, method, &mut params).is_err(),
                     "{method}: {params}"
                 );
             }
             let mut params = json!({"cwd":root.join("allowed"),"sandboxPolicy":{"type":"workspaceWrite","networkAccess":false,"writableRoots":[root.join("allowed")]},"approvalPolicy":"on-request","config":{"model_reasoning_effort":"low"}});
-            validate_native_params(&config, method, &mut params).unwrap();
+            validate_native_params(&roots, method, &mut params).unwrap();
         }
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn native_filesystem_mutations_and_outside_reads_are_rejected() {
-        let (root, config) = policy_fixture();
+        let (root, roots) = policy_fixture();
         std::fs::write(root.join("allowed/test.txt"), "allowed").unwrap();
         std::fs::write(root.join("outside/private.txt"), "outside").unwrap();
         for method in [
@@ -2225,7 +2265,7 @@ mod tests {
         ] {
             assert!(
                 validate_native_params(
-                    &config,
+                    &roots,
                     method,
                     &mut json!({"path":root.join("allowed/test.txt")})
                 )
@@ -2234,14 +2274,14 @@ mod tests {
         }
         assert!(
             validate_native_params(
-                &config,
+                &roots,
                 "fs/readFile",
                 &mut json!({"path":root.join("outside/private.txt")})
             )
             .is_err()
         );
         validate_native_params(
-            &config,
+            &roots,
             "fs/readFile",
             &mut json!({"path":root.join("allowed/test.txt")}),
         )
@@ -2251,7 +2291,7 @@ mod tests {
             std::os::unix::fs::symlink(root.join("outside"), root.join("allowed/escape")).unwrap();
             assert!(
                 validate_native_params(
-                    &config,
+                    &roots,
                     "fs/readFile",
                     &mut json!({"path":root.join("allowed/escape/private.txt")})
                 )
@@ -2259,5 +2299,31 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn empty_project_scope_never_defaults_to_home_or_current_directory() {
+        let (root, _) = policy_fixture();
+        assert!(allowed_path(&[], root.to_str().unwrap(), true).is_err());
+        assert!(
+            allowed_path(
+                &[],
+                std::env::current_dir().unwrap().to_str().unwrap(),
+                true
+            )
+            .is_err()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_manual_directories_are_ignored_without_filesystem_checks() {
+        let config: NodeConfig = serde_json::from_value(json!({
+            "node_id":Uuid::new_v4().to_string(),"node_name":"legacy",
+            "hub_url":"ws://127.0.0.1:9010","token_file":"/unused.token",
+            "state_dir":"/unused-state","allowed_directories":["/absent/old-project"]
+        }))
+        .unwrap();
+        assert_eq!(config.node_name, "legacy");
     }
 }

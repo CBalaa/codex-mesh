@@ -142,12 +142,12 @@ async function startService(state) {
   }throw new Error('Node not connected after startup; inspect private node.log and rerun setup');
 }
 function options(args) {
-  const o={allowDirs:[]};
-  const names={'--hub':'hub','--token-file':'tokenFile','--node-token-file':'tokenFile','--admin-token-file':'adminTokenFile','--node-id':'nodeId','--node-name':'nodeName','--allow-dir':'allowDirs','--codex':'codex','--daemon-socket':'daemonSocket','--service':'service','--skills-dir':'skillsDir'};
+  const o={};
+  const names={'--hub':'hub','--token-file':'tokenFile','--node-token-file':'tokenFile','--admin-token-file':'adminTokenFile','--node-id':'nodeId','--node-name':'nodeName','--codex':'codex','--daemon-socket':'daemonSocket','--service':'service','--skills-dir':'skillsDir'};
   for(let i=0;i<args.length;i++){
     const a=args[i];if(a==='--skip-daemon-version-check'||a==='--check-daemon-version'){if(o.skipDaemonVersionCheck!==undefined)throw new Error('Choose only one daemon version policy flag');o.skipDaemonVersionCheck=a==='--skip-daemon-version-check';continue;}if(['--non-interactive','--manager','--help','--json'].includes(a)){o[a.slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=true;continue;}
     if(!names[a]||!args[i+1]||args[i+1].startsWith('--'))throw new Error(`Unknown or missing option ${a}; see codex-mesh setup --help`);
-    const v=args[++i];if(names[a]==='allowDirs')o.allowDirs.push(v);else o[names[a]]=v;
+    o[names[a]]=args[++i];
   }return o;
 }
 function safeManagedSkill(state,source) {
@@ -215,17 +215,11 @@ async function setup(o,context) {
         await authorize();
       }
     }
-    if(!o.nonInteractive&&!o.allowDirs.length) {
-      const rl=createInterface({input:process.stdin,output:process.stdout});
-      try {const dir=await rl.question(`Allowed project directory [${old?.allowed?.join(', ')||os.homedir()}]: `);o.allowDirs=dir?[dir]:(old?.allowed||[os.homedir()]);}finally{rl.close();}
-    }
     const nodeId=o.nodeId||grant.node_id;
     if(nodeId!==grant.node_id)throw new Error('Node UUID does not match this node credential (management tokens cannot join)');
     const codex=absoluteProgram(o.codex||old?.codex||'codex');
     const d=daemon(codex,o.daemonSocket);
     await daemonCapabilities(context.binary,d.socket);
-    const allowed=(o.allowDirs.length?o.allowDirs:old?.allowed||[os.homedir()]).map(p=>fs.realpathSync(path.resolve(p)));
-    if(!allowed.length || allowed.some(p=>!fs.statSync(p).isDirectory()))throw new Error('At least one --allow-dir DIRECTORY is required');
     const service=o.service||old?.service||'systemd';if(!['systemd','process'].includes(service))throw new Error('--service must be systemd or process');
     if(service==='systemd')command('systemctl',['--user','show-environment']);
     const release=path.join(root,'releases',context.version+'-'+hash(context.binary).slice(0,16));privateDir(release);
@@ -233,12 +227,12 @@ async function setup(o,context) {
     if(!fs.existsSync(binary)){fs.copyFileSync(context.binary,binary,fs.constants.COPYFILE_EXCL);fs.chmodSync(binary,0o700);}
     if(hash(binary)!==hash(context.binary))throw new Error('Stable binary checksum mismatch');
     const skillsDir=path.resolve(o.skillsDir||old?.skillsDir||process.env.CODEX_MESH_SKILLS_DIR||path.join(os.homedir(),'.agents/skills'));
-    const state={root,version:context.version,packageName:JSON.parse(fs.readFileSync(path.join(context.packageRoot,'package.json'))).name,status:'pending',hub,nodeId,nodeName:o.nodeName||old?.nodeName||os.hostname(),codex,daemonSocket:d.socket,allowed,service,skillsDir,binary,socket:path.join(root,'mcp.sock'),nodeConfig:path.join(root,'node.json'),unit:'codex-mesh-'+crypto.createHash('sha256').update(root).digest('hex').slice(0,12)+'.service'};
+    const state={root,version:context.version,packageName:JSON.parse(fs.readFileSync(path.join(context.packageRoot,'package.json'))).name,status:'pending',hub,nodeId,nodeName:o.nodeName||old?.nodeName||os.hostname(),codex,daemonSocket:d.socket,projectScope:'enrolled_session_cwd',service,skillsDir,binary,socket:path.join(root,'mcp.sock'),nodeConfig:path.join(root,'node.json'),unit:'codex-mesh-'+crypto.createHash('sha256').update(root).digest('hex').slice(0,12)+'.service'};
     const current=mcp(codex);
     if(current&&!matchesMcp(current,old||state))throw new Error('Existing mesh MCP registration is unmanaged; preserve it or explicitly remove it before setup');
     const target=path.join(skillsDir,'codex-mesh');
     if(fs.existsSync(target)&&(!fs.existsSync(path.join(target,'.codex-mesh-npm'))||fs.lstatSync(target).isSymbolicLink()))throw new Error('Existing codex-mesh Skill is unmanaged; move it aside explicitly before setup');
-    const node={node_id:nodeId,node_name:state.nodeName,hub_url:hub.replace(/^http:/,'ws:').replace(/^https:/,'wss:'),token_file:path.join(root,'node.token'),state_dir:path.join(root,'state'),codex,app_server_endpoint:'unix://'+d.socket,stock_message_input:true,local_mcp_socket:state.socket,allowed_directories:allowed,auto_wake:true,max_auto_wakes:20};
+    const node={node_id:nodeId,node_name:state.nodeName,hub_url:hub.replace(/^http:/,'ws:').replace(/^https:/,'wss:'),token_file:path.join(root,'node.token'),state_dir:path.join(root,'state'),codex,app_server_endpoint:'unix://'+d.socket,stock_message_input:true,local_mcp_socket:state.socket,auto_wake:true,max_auto_wakes:20};
     const different=!old||old.binary!==binary||!fs.existsSync(state.nodeConfig)||JSON.stringify(json(state.nodeConfig))!==JSON.stringify(node)||readToken(path.join(root,'node.token'))!==token||old.service!==service;
     let running=old&&serviceAlive(old);
     if(running&&different) {
@@ -267,7 +261,7 @@ async function setup(o,context) {
 async function inspect(state,context,requireReady=true) {
   const checks=[];
   async function check(name,fn,fix){try{await fn();checks.push({name,ok:true});}catch(error){checks.push({name,ok:false,fix:error.message?error.message+'; '+fix:fix});}}
-  await check('configuration',()=>{privateDir(state.root);privateFile(path.join(state.root,'installation.json'));privateFile(state.nodeConfig);const node=json(state.nodeConfig);if(node.node_id!==state.nodeId||node.local_mcp_socket!==state.socket||JSON.stringify(node.allowed_directories)!==JSON.stringify(state.allowed)||state.allowed.some(p=>fs.realpathSync(p)!==p))throw Error();if(requireReady&&state.status!=='ready')throw Error();if(state.version!==context.version)throw Error();},'Run codex-mesh setup again with this version; incomplete setup is not ready.');
+  await check('configuration',()=>{privateDir(state.root);privateFile(path.join(state.root,'installation.json'));privateFile(state.nodeConfig);const node=json(state.nodeConfig);if(node.node_id!==state.nodeId||node.local_mcp_socket!==state.socket||state.projectScope!=='enrolled_session_cwd')throw Error();if(requireReady&&state.status!=='ready')throw Error();if(state.version!==context.version)throw Error();},'Run codex-mesh setup again with this version; incomplete setup is not ready.');
   await check('binary/Skill version',()=>{if(command(state.binary,['--version'])!==`codex-mesh ${context.version}`||hash(state.binary)!==hash(context.binary))throw Error();const text=fs.readFileSync(path.join(state.skillsDir,'codex-mesh/SKILL.md'),'utf8');if(!text.includes(`version: "${context.version}"`)||text!==fs.readFileSync(path.join(context.packageRoot,'skills/codex-mesh/SKILL.md'),'utf8'))throw Error();},'Run setup to refresh stable binary and managed Skill; leave enrolled sessions before upgrading.');
   await check('node credential/Hub',async()=>{const grant=await request(hubUrl(state.hub),'/v1/node/check',readToken(path.join(state.root,'node.token')));validateHubCompatibility(grant,context.version);if(grant.node_id!==state.nodeId)throw Error();},'Check private node token (chmod 600), SSH tunnel/Hub URL, node UUID, Mesh protocol and Hub major version.');
   await check('owning Codex daemon interfaces',async()=>{const d=daemon(state.codex,state.daemonSocket);if(d.socket!==state.daemonSocket)throw Error();await daemonCapabilities(context.binary,d.socket);},'Start a reachable owning ordinary Codex daemon with the required interfaces; rerun setup if its socket changed.');
@@ -289,7 +283,7 @@ export function savedAgentArgs(args) {
 }
 export async function main(args,context) {
   const [action,...rest]=args;const o=options(rest);
-  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL [--node-token-file FILE] [--node-id UUID] [--allow-dir DIR...]\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nFirst interactive setup asks for a node display name (default: hostname), then prints a browser authorization link; use your existing authorized management token in the browser. If the saved node token receives HTTP 401, interactive setup offers browser reauthorization; declining preserves the old token.\nScripted setup requires a saved credential or --node-token-file FILE; --node-name defaults to the hostname; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nAllowed directories default to your home directory on first setup; saved directories and explicit --allow-dir take precedence.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nSetup and doctor probe required daemon interfaces without session access or inference; daemon versions are informational. Deprecated --skip-daemon-version-check and --check-daemon-version are accepted but cannot bypass interface checks.\nHub compatibility requires the same major version and Mesh protocol 1, including for 0.x releases.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; compatible Hub releases do not need an upgrade. No install hooks restart services.`);return;}
+  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL [--node-token-file FILE] [--node-id UUID]\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nFirst interactive setup asks for a node display name (default: hostname), then prints a browser authorization link; use your existing authorized management token in the browser. If the saved node token receives HTTP 401, interactive setup offers browser reauthorization; declining preserves the old token.\nScripted setup requires a saved credential or --node-token-file FILE; --node-name defaults to the hostname; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nProject access follows explicitly joined native sessions and their canonical working directories. Setup does not ask for or validate project directories; remote creates require an already joined project on the destination. Native sandbox and approval policies remain unchanged.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nSetup and doctor probe required daemon interfaces without session access or inference; daemon versions are informational. Deprecated --skip-daemon-version-check and --check-daemon-version are accepted but cannot bypass interface checks.\nHub compatibility requires the same major version and Mesh protocol 1, including for 0.x releases.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; compatible Hub releases do not need an upgrade. No install hooks restart services.`);return;}
   if(o.skipDaemonVersionCheck!==undefined)console.error('Daemon version flags are deprecated; required daemon interface checks always run.');
   if(action==='setup')return setup(o,context);
   const root=home();const file=path.join(root,'installation.json');let checks;

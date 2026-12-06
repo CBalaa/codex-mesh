@@ -79,7 +79,6 @@ ssh -N -o ExitOnForwardFailure=yes \
   "app_server_endpoint": "unix:///absolute/owning-daemon.sock",
   "stock_message_input": true,
   "local_mcp_socket": "/private/mesh-node/mcp.sock",
-  "allowed_directories": ["/absolute/project/directory"],
   "auto_wake": true,
   "max_auto_wakes": 20
 }
@@ -101,7 +100,8 @@ python3 scripts/install-stock-skill.py \
 codex mcp list
 ```
 
-随后在允许的工作目录运行普通 `codex`：
+随后在项目目录运行普通 `codex`，显式加入时以原生 cwd 确定访问范围。
+无需在 Node/setup 另行配置目录白名单；尚无已加入会话时不开放远程项目访问：
 
 ```text
 $codex-mesh 加入 Mesh，列出机器和 Agent。

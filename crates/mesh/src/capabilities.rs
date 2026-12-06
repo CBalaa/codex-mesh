@@ -48,7 +48,6 @@ pub async fn discover(
     app: &AppServer,
     codex: &str,
     tags: &[String],
-    allowed: &[std::path::PathBuf],
     max_agents: usize,
     max_turns: usize,
 ) -> Value {
@@ -80,7 +79,7 @@ pub async fn discover(
         "cpus":std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),"cpu_model":cpu_model,
         "memory":memory(),"accelerators":accelerators,"accelerator_runtime_status":"not_probed",
         "software":{"python":python,"node":node,"rust":rust,"codex":codex_version},"available_models":models,
-        "capability_tags":tags,"allowed_directories":allowed,"max_agents":max_agents,"max_concurrent_turns":max_turns,
+        "capability_tags":tags,"project_scope":"enrolled_session_cwd","max_agents":max_agents,"max_concurrent_turns":max_turns,
         "native_app_server":true,"native_mesh_capabilities":app.initialization()["meshCapabilities"]})
 }
 

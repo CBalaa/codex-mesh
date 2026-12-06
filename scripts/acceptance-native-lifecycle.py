@@ -202,7 +202,7 @@ async def probe(args):
         evidence["capabilityDescriptorSummary"] = {}
         for node_name in ("ascend", "gpuplct"):
             value = descriptors[node_name]
-            check("capabilities_" + node_name + "_realSystemMemorySoftwareModelsAndLimits", value.get("os") == "linux" and value.get("arch") == "x86_64" and value.get("cpus", 0) > 0 and value.get("memory", {}).get("total_bytes", 0) > 0 and value.get("memory", {}).get("available_bytes", 0) > 0 and isinstance(value.get("software"), dict) and bool(value["software"].get("codex")) and isinstance(value.get("available_models"), list) and bool(value["available_models"]) and value.get("allowed_directories") and value.get("max_concurrent_turns", 0) > 0 and isinstance(value.get("capability_tags"), list))
+            check("capabilities_" + node_name + "_realSystemMemorySoftwareModelsAndLimits", value.get("os") == "linux" and value.get("arch") == "x86_64" and value.get("cpus", 0) > 0 and value.get("memory", {}).get("total_bytes", 0) > 0 and value.get("memory", {}).get("available_bytes", 0) > 0 and isinstance(value.get("software"), dict) and bool(value["software"].get("codex")) and isinstance(value.get("available_models"), list) and bool(value["available_models"]) and value.get("project_scope") == "enrolled_session_cwd" and value.get("max_concurrent_turns", 0) > 0 and isinstance(value.get("capability_tags"), list))
             evidence["capabilityDescriptorSummary"][node_name] = {
                 "os": value["os"], "arch": value["arch"], "cpus": value["cpus"],
                 "memory": value["memory"], "software": value["software"],

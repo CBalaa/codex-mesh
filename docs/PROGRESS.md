@@ -1,5 +1,10 @@
 # Progress
 
+Unreleased source work, 2026-12-06: setup no longer asks for or validates manual
+project directories. Remote project access derives from explicitly joined native
+session working directories; sandbox/approval and enrolled-session upgrade guards
+remain. This is not yet in published npm 0.7.0 and requires no Hub upgrade.
+
 Production deployment verified, 2026-12-06: the operator upgraded the existing
 ld Hub from 0.6.0 to **0.7.0**. Independent SSH checks confirm loopback and
 verified public TLS health, unchanged loopback-only binding/Caddy and expected
@@ -1280,3 +1285,34 @@ their preservation checks are attributed to the operator-run updater. Safe resul
 and independent verification evidence remain ignored under
 `.mesh/ld-upgrade-070/production-result.json` and `production-verification.json`.
 No additional Rust/npm source changes, publication or push occurred.
+
+## 2026-12-06 — session-derived project scope, unpublished
+
+The user approved removing manual directory configuration, not filesystem
+authorization. Setup/help no longer offer `--allow-dir` or a directory prompt;
+saved `allowed`/`allowed_directories` values are ignored, including nonexistent
+legacy directories. Doctor does not stat configured project paths. New records
+identify the scope policy as `enrolled_session_cwd`.
+
+Node stores a canonical per-session project grant after explicit native join.
+Remote file/create requests require an active joined grant, with canonical path
+and symlink boundaries. No membership means no project access; another joined
+session can retain a shared project after one leaves. Leaving/archiving removes
+that session's contribution, and explicit rejoin can select its current cwd.
+Legacy joined IDs missing grants are restored from `thread/read` metadata only;
+private sessions are not enumerated. An unavailable/invalid cwd fails closed.
+Native sandbox, approval, read-only filesystem routing and enrolled/active-session
+upgrade protections remain unchanged. The reported setup deferral is still an
+upgrade safety check, not a directory error.
+
+Local formatter and warning-denying workspace Clippy pass. Workspace tests pass
+**67**, with **1 opt-in ignored**; npm tests pass **28**. Release build and probe
+syntax checks pass. Isolated real npm/native/browser acceptance passes **72/72**
+with a real model (`mock_model=false`). It verifies both service backends,
+browser authorization/reauthorization, no directory prompts or stored manual
+roots, obsolete nonexistent directory handling, scoped reads/remote create,
+symlink rejection, last-member revocation, actual MCP wake/reply and retained
+upgrade protection. Evidence and remaining gaps are in `docs/TEST_REPORT.md`.
+Package/Rust/Skill version metadata remains 0.7.0 for this unpublished source
+snapshot. The exact published 0.7.0 archive was preserved/restored; no production
+Node/daemon/Hub changes, npm/GitHub publication or push are part of this work.

@@ -169,13 +169,12 @@ For scripts:
 codex-mesh setup --non-interactive \
   --hub http://127.0.0.1:19010 \
   --node-token-file /private/received/laptop.token \
-  --node-name laptop \
-  --allow-dir /absolute/project/one --allow-dir /absolute/project/two
+  --node-name laptop
 codex-mesh doctor
 ```
 
 Default state is `~/.local/share/codex-mesh/npm`, mode 0700. `CODEX_MESH_HOME`
-overrides it for isolation. Node identity, canonical allowlist and private token
+overrides it for isolation. Node identity, explicit membership/project scope and private token
 are saved there. The stable executable is copied into a version/hash directory
 inside that state root. Background Node never executes from an npm/npx cache.
 The default service is a uniquely named managed **systemd user service**.
@@ -192,7 +191,7 @@ Unmanaged conflicting Mesh registrations/Skills are refused rather than replaced
 The old Python installer has a different marker: migrate it by explicitly moving
 its Skill aside and removing its Mesh MCP registration only when no work needs it.
 
-Now open ordinary `codex` in an allowlisted project and enter:
+Now open ordinary `codex` in the project you want to share and enter:
 
 ```text
 $codex-mesh 加入 Mesh
@@ -333,7 +332,24 @@ checks remain in force. A successful probe confirms interface recognition, not
 every parameter, notification or execution semantic; real MCP/wake integration
 tests are still required to establish behavior for a new daemon.
 
-First-time setup defaults the allowed directory to the current user home (`~`),
-in both interactive and non-interactive modes. Saved allowlists remain unchanged
-on repeat setup; explicit `--allow-dir` values override them. This includes home
-subdirectories. Use explicit project directories when a narrower scope is wanted.
+## Unreleased: session-derived project scope
+
+This is an unpublished source change, not the behavior of the published 0.7.0
+package. It requires a future client release, not a Hub upgrade.
+
+Setup no longer prompts for, saves or validates project directories; `--allow-dir`
+is removed. Old saved `allowed`/`allowed_directories` settings are ignored rather
+than checked for existence or used as access grants. Each explicit native-session
+join grants its canonical cwd and descendants on that Node. The grant is pinned
+to that canonical directory, survives Node restart, and stops contributing when
+the session leaves or is archived. Other joined sessions can retain the same
+project scope. Rejoining selects the current native cwd, without changing native
+sandbox or approval settings. Remote file access and remote session creation
+require an already joined project; a new Node with no joined sessions has no
+remote project access. Join an ordinary native session on the destination first.
+
+Older explicitly joined records without a project grant are migrated by reading
+only those known native IDs with `includeTurns:false`; private sessions are not
+enumerated. An unreadable/invalid cwd grants no access and requires explicit
+rejoin. The enrolled/active-session upgrade guard remains: removing the directory
+prompt does not permit restarting a working Node during setup.

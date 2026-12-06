@@ -40,6 +40,8 @@ Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加�
 
 ## 快速开始
 
+> 开发中、尚未发布：setup 的手工目录配置已改为从显式加入会话的 cwd 确定访问范围。已发布的 npm `0.7.0` 仍有旧目录提示；新行为需后续客户端发版，Hub 无需更新。
+
 ```sh
 # 服务端（详见下文"部署服务端"）
 docker compose up -d --build
@@ -100,7 +102,7 @@ codex-mesh doctor
 
 ### 4. 在普通 codex 里显式加入
 
-在允许的项目目录打开普通 `codex`，输入：
+在希望共享的项目目录打开普通 `codex`，输入：
 
 ```text
 $codex-mesh 加入 Mesh
@@ -140,11 +142,12 @@ $codex-mesh 列出在线机器和 Agent。
 codex-mesh setup --non-interactive \
   --hub https://mesh.example.com \
   --node-token-file /private/received/laptop.token \
-  --node-name laptop \
-  --allow-dir /absolute/project/one --allow-dir /absolute/project/two
+  --node-name laptop
 ```
 
-Token 走私有文件，**不要**把 Token 值作为命令行参数。首次 setup 的允许目录默认是用户主目录；用 `--allow-dir` 收窄范围。
+Token 走私有文件，**不要**把 Token 值作为命令行参数。setup 不再询问或校验项目目录。
+在原生 Codex 会话中显式加入 Mesh 后，该会话的真实 cwd 成为项目访问范围；
+没有已加入会话时不开放远程目录访问。远程新建会话也必须位于已加入的项目范围内。
 
 ### 容器或无 systemd 环境
 

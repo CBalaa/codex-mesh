@@ -96,8 +96,7 @@ async def run(args):
         master,slave=os.openpty()
         proc=subprocess.Popen([str(cli),'setup'],env=env,stdin=slave,stdout=slave,stderr=slave,close_fds=True)
         os.close(slave);text='';end=time.monotonic()+50
-        # Existing configuration defaults: hub, display name, token-file reuse, node UUID, allow-dir.
-        prompts=['Hub URL [','Node display name [','Node token FILE path','Node UUID [','Allowed project directory [']
+        prompts=['Hub URL [','Node display name [']
         answered=set()
         try:
             while time.monotonic()<end:
@@ -110,15 +109,15 @@ async def run(args):
                             os.write(master,b'\n');answered.add(prompt)
                 if proc.poll() is not None:break
             if proc.poll() is None:proc.terminate();proc.wait(timeout=5);raise TimeoutError('interactive setup; answered '+str(sorted(answered)))
-            return proc.wait()==0 and 'setup ready' in text
+            return proc.wait()==0 and 'setup ready' in text and 'Allowed project directory' not in text
         finally:os.close(master)
 
     def interactive_browser(cli,env,hub_url,workspace,skills,manager_token,reauthorization=False,accept=True):
         master,slave=os.openpty()
-        argv=[str(cli),'setup','--hub',hub_url,'--node-name','npm-b','--allow-dir',str(workspace),'--codex',codex,'--service','process','--skills-dir',str(skills)]
+        argv=[str(cli),'setup','--hub',hub_url,'--node-name','npm-b','--codex',codex,'--service','process','--skills-dir',str(skills)]
         proc=subprocess.Popen(argv,env={**env,'DISPLAY':'','WAYLAND_DISPLAY':''},stdin=slave,stdout=slave,stderr=slave,close_fds=True)
         os.close(slave);output='';answered=set();approved=False;reauth_answered=False;end=time.monotonic()+120
-        prompts=['Hub URL [','Node UUID [','Allowed project directory [']
+        prompts=['Hub URL [']
         try:
             while time.monotonic()<end:
                 ready,_,_=select.select([master],[],[],.1)
@@ -148,6 +147,16 @@ async def run(args):
     def service_pid(state,env):
         if state['service']=='process':return state['process']['pid']
         return int(command(['systemctl','--user','show',state['unit'],'-p','MainPID','--value'],env).stdout)
+
+    def native_request(node, method, params):
+        return stock.helpers.rpc(port,admin,'mesh.native',{'node_id':node['id'],'request':{'method':method,'params':params}})
+
+    def scope_rejected(node, method, params):
+        try:
+            native_request(node,method,params)
+        except RuntimeError as error:
+            return 'path outside explicitly joined session projects' in str(error)
+        return False
 
     try:
         with tarfile.open(args.tarball) as tar:
@@ -220,14 +229,14 @@ async def run(args):
             if name=='a' and args.systemd:env={**env,'HOME':str(original_home)}
             service='systemd' if name=='a' and args.systemd else 'process'
             node.update({'env':env,'daemon_env':daemon_env})
-            setup=[cli,'setup','--non-interactive','--hub',hub_url,'--token-file',hubdir/(name+'.token'),'--node-id',issue['node_id'],'--node-name','npm-'+name,'--allow-dir',workspace,'--codex',codex,'--service',service,'--skills-dir',ch/'skills']
+            setup=[cli,'setup','--non-interactive','--hub',hub_url,'--token-file',hubdir/(name+'.token'),'--node-id',issue['node_id'],'--node-name','npm-'+name,'--codex',codex,'--service',service,'--skills-dir',ch/'skills']
             if name=='a':setup+=['--admin-token-file',hubdir/'admin.token']
             if name=='b' and args.browser_enrollment:
                 result=await asyncio.to_thread(interactive_browser,cli,env,hub_url,workspace,ch/'skills',hubdir/'admin.token')
                 installed_token=mesh/'node.token'
                 (hubdir/'b.token').write_text(installed_token.read_text());(hubdir/'b.token').chmod(0o600)
                 node['id']=json.loads((mesh/'installation.json').read_text())['nodeId']
-                setup=[cli,'setup','--non-interactive','--hub',hub_url,'--node-name','npm-'+name,'--allow-dir',workspace,'--codex',codex,'--service',service,'--skills-dir',ch/'skills']
+                setup=[cli,'setup','--non-interactive','--hub',hub_url,'--node-name','npm-'+name,'--codex',codex,'--service',service,'--skills-dir',ch/'skills']
                 check('BrowserApprovedOwnNodeCredential',node['id']!=issue['node_id'])
                 raw=b'\n'.join(q.read_bytes() for q in [mesh/'node.token',mesh/'enrollment.json'] if q.exists())
                 manager_bytes=(hubdir/'admin.token').read_bytes().strip()
@@ -237,6 +246,7 @@ async def run(args):
                 result=command(setup,env,timeout=90)
             check(name+'SetupReady','setup ready' in result.stdout)
             installed=json.loads((mesh/'installation.json').read_text())
+            check(name+'SetupHasNoManualProjectDirectories','allowed' not in installed and 'allowed_directories' not in json.loads((mesh/'node.json').read_text()) and installed['projectScope']=='enrolled_session_cwd')
             node.update({'setup':setup,'daemon':daemon,'installed':installed})
             check(name+'StableServicePath',str(mesh/'releases') in installed['binary'] and 'npm-cache' not in installed['binary'])
             check(name+'DoctorReady',json.loads(command([cli,'doctor','--json'],env).stdout)['ok'])
@@ -270,6 +280,10 @@ async def run(args):
             client.thread=created['thread']['id'];node['thread']=client.thread;evidence['threads'].append(client.thread)
         a,b=nodes
         check('SetupDoctorDoNotEnroll',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
+        scope_file=b['workspace']/'mesh-scope-fixture.txt';scope_file.write_text('owned scope fixture')
+        outside=runtime/'unshared-project';outside.mkdir(mode=0o700)
+        outside_file=outside/'fixture.txt';outside_file.write_text('unshared fixture')
+        check('NoJoinedSessionHasNoRemoteFileScope',scope_rejected(b,'fs/readFile',{'path':str(scope_file)}))
         # Wrong credential role fails after local side effects: record pending,
         # never claim ready, preserve the managed process and repair on rerun.
         failed=command(a['setup']+['--admin-token-file',hubdir/'a.token'],a['env'],check_exit=False,timeout=90)
@@ -295,9 +309,17 @@ async def run(args):
         if terminal.get('status')!='completed':raise RuntimeError('recipient join native turn failed: '+str(terminal.get('error') or terminal.get('status')))
         async def history(c):return (await c.call('thread/read',{'threadId':c.thread,'includeTurns':True}))['thread']
         check('RealModelSkillJoinsViaInstalledMcp',bool(stock.mcp_items(await history(bc),'mesh_join')))
+        check('JoinedNativeCwdAllowsItsFixtureFile',bool(native_request(b,'fs/readFile',{'path':str(scope_file)})))
+        check('OtherProjectStillRejected',scope_rejected(b,'fs/readFile',{'path':str(outside_file)}))
+        escape=b['workspace']/'mesh-scope-link';escape.symlink_to(outside_file)
+        check('JoinedProjectSymlinkEscapeRejected',scope_rejected(b,'fs/readFile',{'path':str(escape)}))
+        escape.unlink()
+        legacy=json.loads((b['root']/'installation.json').read_text());legacy['allowed']=[str(runtime/'absent-legacy-directory')]
+        stock.helpers.private_json(b['root']/'installation.json',legacy)
         # Repeated same setup must not restart an enrolled Node.
         command(b['setup'],b['env'],timeout=90)
         check('SameSetupSafeWhileEnrolled',service_pid(json.loads((b['root']/'installation.json').read_text()),b['env'])==service_pid(b['installed'],b['env']))
+        check('RemovedLegacyDirectoryIsNotCheckedOrResaved','allowed' not in json.loads((b['root']/'installation.json').read_text()) and not (runtime/'absent-legacy-directory').exists())
         changed=command(b['setup']+['--node-name','changed'],b['env'],check_exit=False,timeout=90)
         check('ChangedSetupDeferredWhileEnrolled',changed.returncode!=0 and 'deferred' in changed.stderr and service_pid(json.loads((b['root']/'installation.json').read_text()),b['env'])==service_pid(b['installed'],b['env']))
         await ac.turn(f'Use $codex-mesh to explicitly join Mesh, list nodes and agents, then send exactly one request to native recipient_session_id {bc.thread}: "Compute 29*31; return the number to the header sender_session_id with message_type=result, delivery_mode=notify using Mesh MCP." Do not use shell commands or read files.')
@@ -308,9 +330,21 @@ async def run(args):
         await until(received,'real automatic wake/result',args.timeout)
         check('AutomaticWakeAndRealMcpReply',bool(stock.mcp_items(await history(bc),'mesh_send_message')))
         check('SavedManagementAgentsListsBoth',len(json.loads(command([cli,'agents','--json'],a['env']).stdout))==2)
+        denied=False
+        try:
+            stock.helpers.rpc(port,admin,'mesh.create_agent',{'node_id':b['id'],'cwd':str(outside),'name':'outside-scope-fixture','request_id':str(uuid.uuid4())})
+        except RuntimeError as error:
+            denied='path outside explicitly joined session projects' in str(error)
+        check('RemoteCreateOutsideJoinedProjectsRejected',denied)
+        child=stock.helpers.rpc(port,admin,'mesh.create_agent',{'node_id':b['id'],'cwd':str(b['workspace']),'name':'inside-scope-fixture','request_id':str(uuid.uuid4())})
+        child_id=child['session_id'];evidence['threads'].append(child_id)
+        child_native=await bc.call('thread/read',{'threadId':child_id,'includeTurns':False})
+        check('RemoteCreateInsideJoinedProjectUsesRealNativeThread',child_native['thread']['id']==child_id and child_native['thread']['cwd']==str(b['workspace']))
+        await stock.local_call(b['installed']['socket'],child_id,'mesh_leave')
         await ac.turn('Use Mesh MCP to read my inbox, report the numeric result, then leave Mesh. Do not use shell commands.')
         check('RealModelInboxAndLeave',all([stock.mcp_items(await history(ac),t) for t in ['mesh_get_messages','mesh_leave']]))
         await stock.local_call(b['installed']['socket'],bc.thread,'mesh_leave')
+        check('LeavingLastSessionRevokesRemoteProjectReads',scope_rejected(b,'fs/readFile',{'path':str(scope_file)}))
         await asyncio.sleep(1)
         check('HubHasNoLeftTestMembers',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
         check('HubVersionUnchangedAfterClientSetup',hub.poll() is None and hub_health()==initial_health)
