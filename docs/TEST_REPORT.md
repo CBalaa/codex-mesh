@@ -1772,3 +1772,64 @@ verification directories were removed. No installed daily Codex/Mesh,
 production Hub or remote Node was upgraded; compatible Hubs may remain on their
 existing minor/patch release. Publication does not extend the integration scope
 or platform coverage recorded for the candidate.
+
+
+## 2026-12-06 — ld deployment preparation and real-Docker rehearsal
+
+User scope: update the existing Hub on SSH alias `ld`. Live read-only discovery
+finds Docker Hub **0.6.0**, Mesh protocol 1, loopback 127.0.0.1:9010, an existing
+host Caddy and persistent named volume. Existing public HTTPS validates without
+TLS bypass and reports the same version. The ordinary SSH user cannot access
+the Docker socket, and non-interactive sudo requires a password. No production
+stop, data backup, image load or container replacement has run.
+
+| Check | Measured result |
+| --- | --- |
+| Remote runtime | Linux x86_64, glibc 2.36, Python 3.11.2, Compose 5.8.1 |
+| Exact v0.7.0 source image build | Passed using release commit `4e046cd69ee94944ec507cecf2e2f1d9fc800bb9` and repository Dockerfile |
+| New container executable/user | `codex-mesh 0.7.0`, UID/GID 10001:10001 |
+| Isolated real Docker upgrade/rollback rehearsal | **15/15 passed** |
+| Private updater Python syntax | Passed locally and on ld |
+| Pinned deployment Compose configuration | Passed locally and on ld; same external state volume, loopback listener, no published ports |
+| Uploaded image, updater, plan and review checksums | Passed |
+| Private updater stopped-SQLite metadata probe | Passed on the actual rehearsal snapshot; source files/ownership preserved |
+| Current production `/health` | Still **0.6.0**, over loopback and verified HTTPS |
+| Existing host Caddy | Active, unchanged PID 637 |
+| Production activation and native Node recovery | **Pending sudo authentication; not claimed** |
+
+The rehearsal uses only a new labelled Docker volume/container pair on the local
+development machine, the actual 0.6.0 and newly built 0.7.0 images, an owner
+account and one test Node credential. It stops 0.6.0 before copying the full state
+tar, starts 0.7.0 on the same volume and verifies schema 2, SQLite integrity,
+existing nonempty owner/Node IDs and byte-identical credential/manager-Token
+files. The original manager Token performs a real authenticated read-only RPC;
+unauthenticated RPC is HTTP 401. Login and registration return HTTP 200. Starting
+the original 0.6.0 image against that volume restores health and accepts the
+original Token. Fixture containers/volume were removed. Native Agents, histories,
+model turns, cross-machine messages and production users are outside this run.
+
+The first rehearsal stopped at metadata validation because the newly prepared
+private helper assumed an `accounts` table. The real schema uses
+`users.account_id`; the helper was corrected before the successful 15-check run
+and final upload. The initial failure remains in ignored evidence. The stopped
+metadata probe now reads a private database/WAL copy; live read-only probes
+require existing WAL/SHM files so root cannot create new files in the Hub volume.
+
+New Docker image index ID:
+`sha256:88c405536164c68855d6ada90fea2b1bf843dee6c6eb5762093a1f82a7f1cfda`.
+Compressed image archive SHA-256:
+`e051186b4db08f3b36f265a189653a6d405d3f69d5640d5b884bec7d1749d760`.
+Evidence: `.mesh/ld-upgrade-070/rehearsal-evidence.json`, image build log, private
+plan/updater/checksums and retained private fixture snapshots. The Docker-built
+artifact is separate from the published GNU npm executable; no hash equality is
+implied. This deployment preparation changes no Rust/npm source and does not
+expand the previously measured 0.7.0 release/platform acceptance.
+
+The staged updater is bound to the observed host/container/Compose service and
+refuses stale identity, unexpected state/configuration or active/unknown enrolled
+task state. After a private stopped-state backup it switches only Hub and checks
+same volume, credentials and account/Node/Agent IDs, integrity, verified public
+TLS version, login/registration, unauthorized RPC rejection and unchanged Caddy
+PID. On failure after stop it attempts the original image without restoring over
+the database. The full sudo path, actual production backup/rollback and updated
+production Node reconnection remain unexecuted until operator authentication.

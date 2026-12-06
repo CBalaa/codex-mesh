@@ -1154,3 +1154,44 @@ removed. Evidence: `.mesh/release-070/registry-verification.json` and
 
 Compatible existing Hubs do not need an upgrade. No production Hub, remote Node
 or daily Codex/Mesh installation was automatically upgraded during publication.
+
+
+## 2026-12-06 — ld Hub update prepared; sudo activation pending
+
+The user authorized updating the existing Hub reached through `ssh ld`.
+Read-only inspection found a running 0.6.0 Docker Hub, an existing host Caddy,
+loopback-only port 9010 and a persistent named state volume. Both loopback and
+verified public HTTPS `/health` report 0.6.0/protocol 1. Remote Linux x86_64,
+glibc 2.36 and Python 3.11.2 meet the prepared runtime requirements. The host
+Docker socket rejects the SSH user and `sudo -n -l` requires a password; no
+privileged deployment action was attempted.
+
+Built a Linux amd64 Hub image from exact v0.7.0 source commit
+`4e046cd69ee94944ec507cecf2e2f1d9fc800bb9` using the repository Dockerfile,
+retaining UID/GID 10001. Container version is 0.7.0. Compressed Docker archive
+SHA-256: `e051186b4db08f3b36f265a189653a6d405d3f69d5640d5b884bec7d1749d760`.
+An isolated real-Docker 0.6.0 → 0.7.0 → 0.6.0 rehearsal passed **15/15** checks:
+stopped-volume backup, schema 2/SQLite integrity, fixture owner/Node identities,
+unchanged credential document/Token, actual original-Token RPC authentication,
+new login/registration pages, unauthenticated RPC rejection and old-image
+rollback. It contains no native Agent sessions, inference or production data.
+
+Prepared a private host/container-bound updater, pinned Compose file, exact image
+archive/checksums and review instructions under the remote user's private Mesh
+staging directory. Upload checksums, remote Python syntax and Compose validation
+passed. The updater checks active task metadata before stopping only Hub, creates
+a private complete stopped-state tar and old-image rollback configuration, then
+recreates the Hub against the same external volume. It checks loopback/public
+TLS version, identity/credential preservation, SQLite integrity and unchanged
+Caddy PID. A failed switch attempts the original image against the same volume;
+it does not overwrite the live database. Stopped SQLite metadata checks operate
+on private copies to avoid root-owned WAL/SHM files in the production volume.
+
+Evidence and all host-specific deployment artifacts remain ignored under
+`.mesh/ld-upgrade-070/`. The first local rehearsal exposed an incorrect account
+table name in the new private updater; this was corrected to `users.account_id`
+before the successful rehearsal/final upload. Production remains **0.6.0** and
+Caddy PID 637 remains active. Production backup, container replacement, actual
+sudo updater execution and post-update Node recovery are **pending operator
+authentication**, not passed by the local rehearsal. No Rust/npm source changed;
+the published 0.7.0 regression results above remain the code baseline.
