@@ -2108,6 +2108,7 @@ Registry SHA-512 integrity:
 Private evidence: `.mesh/release-071/publish-accepted.json`,
 `registry-publication-poll.json`, `registry-visible.json`,
 `registry-direct-download.json`, and `registry-verification.json`.
+
 Registry verification uses its own temporary npm cache/global prefix, checks the
 public tarball against the candidate, then removes those temporary installations.
 The daily CLI/Mesh Node, ordinary daemon and production Hub are unchanged.
@@ -2115,3 +2116,83 @@ No new GitHub Release or Git push was performed. The prepublication **67 passed,
 1 ignored** Rust tests, **28 passed** npm tests and **72/72** real native/browser
 checks against original Hub 0.7.0 remain the exact release validation; publication
 does not imply additional platform or physical multi-machine coverage.
+
+## Unreleased local Node membership recovery (2026-12-06)
+
+This repairs the setup deferral reported after website Node deletion and machine
+reauthorization. It is a source change; the published npm 0.7.1 archive is unchanged
+and does not contain `setup --reset-node`. No npm/GitHub publication, push, ld
+deployment or daily Node/daemon mutation is part of these checks.
+
+| Check | Measured result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Passed |
+| `cargo test --locked --workspace` | **69 passed, 1 opt-in ignored** |
+| `cargo build --release --locked` | Passed |
+| `npm test` | **33 passed** |
+| Node syntax, Python probe compilation, `git diff --check` | Passed |
+| Original published npm 0.7.1 → source candidate, original Hub 0.7.0 | **23/23 passed**, real native daemon **0.174.0**, two real model turns |
+| Same final candidate, real Chromium/systemd/process/MCP/model regression, original Hub 0.7.0 | **72/72 passed**, `mock_model=false` |
+
+`scripts/probe-node-recovery.py` uses separate temporary npm prefixes, a private
+ordinary daemon and a process-backed managed Node. One real model turn persists
+the new native fixture; another waits on a harmless test-only dynamic tool so
+active work can be held while checking reset admission. Native history reads are
+**zero**; only already enrolled IDs receive metadata checks. The original Hub
+executable is used throughout, and its version stays 0.7.0. No private original
+sessions are listed, restored or copied.
+
+The original archive reproduces a positive health enrollment count after its last
+member has left; an unjoined new thread cannot leave the original membership;
+after Hub revocation, its original member cannot leave locally. The candidate
+upgrades past left records but still refuses a changed setup with true enrollment.
+Its error identifies original native IDs and the explicit recovery command.
+
+Idle explicit reset with a replacement grant creates fresh state and preserves
+the original database, including its original joined row and successful SQLite
+integrity result. The ordinary daemon PID identity and native Thread ID remain
+unchanged. Doctor reports empty local membership; repeating setup retains both
+the recovered state directory and process. No thread is advertised until explicit
+rejoin, which binds the same native ID to the replacement Node UUID. Active native
+work still blocks explicit reset and does not restart the Node. Offline leave
+then succeeds locally, reports `hub_synced:false` and is safely repeatable.
+
+The saved-credential branch initially exposed a further real failure: the old
+Node reconnects using the already replaced token and republishes its membership
+under the new identity. The final probe explicitly waits for that republication
+before reset, rather than depending on timing. Source setup now stages approved
+browser credentials until admission and recovers an already replaced credential
+by reconciling only exact prior local IDs owned by the replacement Node. The
+cleanup uses the existing per-node authenticated WebSocket; the operator-only
+HTTP RPC endpoint remains unchanged. The old Node is stopped and its state lock
+held during cleanup. The 23-check run confirms the republished Hub record is gone
+while the original local state and native thread remain intact.
+
+A new browser authorization unit check proves approved credentials leave the
+running Node token unchanged, survive deferred setup in the private authorization
+record, and resume the same approval without reopening the browser.
+
+Evidence: `.mesh/node-recovery/forced-republication-recovery.json` and log,
+`final-browser-systemd.json` and log,
+`complete-candidate.tgz`, `complete-package-build.json`, formatter/Clippy/workspace/npm
+logs. The candidate retains the working source version 0.7.1 and is **not** a new
+published 0.7.1 archive. Its SHA-256 is
+`fac7d0c1eb16bc45fc351d7f52346187bb82e699f8332a96fa386b1fb5321904`.
+The preserved public archive still has SHA-256
+`8500350e5ac3c73723e476323f9840c179aa9bd1db9041b49d9e2624d15b0acc`.
+
+Scope limits: this is an isolated one-host process-service test, not LEGION
+inspection, a physical multi-machine run or a production fix already deployed.
+The enrolled-session reset itself uses the process backend and a replacement
+credential issued through the real Hub credential mechanism and saved before
+setup, matching the post-authorization state in the user's report. Native
+active and invalid/mismatched metadata rejection are covered by targeted tests;
+daemon-unreachable failure remains fail-closed through the real transport.
+The independent final 72-check run covers both service backends, real Chromium
+approval/reauthorization, unchanged/changed setup, actual daemon interface probes,
+project bounds, remote create, actual MCP wake/reply **899**, inbox/leave and
+pending-state/permission doctor repair on that same final candidate. Both fixture
+runs finish without cleanup warnings. They do not combine an enrolled-session
+reset, systemd and browser approval into one end-to-end case. This is no new
+platform, physical multi-machine or production acceptance claim.

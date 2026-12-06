@@ -93,6 +93,16 @@ export function localHealth(socket) {
     c.on('timeout',()=>{c.destroy();reject(new Error('Node health timeout'));});c.on('error',reject);c.on('end',()=>{if(!text)reject(new Error('Node health response missing'));});
   });
 }
+function localMembership(state,context,flag) {
+  return JSON.parse(command(context.binary,['node-state','--config',state.nodeConfig,...(flag?[flag]:[])],{timeout:20000}));
+}
+export function verifyUpgrade(health,membership,resetNode=false) {
+  if(health.node_id!==membership.node_id||!Number.isSafeInteger(health.active_count)||health.active_count<0||!Number.isSafeInteger(membership.enrolled_count)||membership.enrolled_count<0||!Array.isArray(membership.sessions)||membership.sessions.length!==membership.enrolled_count)throw new Error('Cannot verify local Node membership; the running Node was not restarted.');
+  if(health.active_count||membership.enrolled_count&&!resetNode) {
+    const sessions=membership.sessions.map(session=>session.session_id).join(', ');
+    throw new Error(`Upgrade/configuration deferred: ${membership.enrolled_count} enrolled session(s), ${health.active_count} active session(s) on the local Node.${sessions?' Enrolled native thread IDs: '+sessions+'.':''} Leave Mesh in those original sessions, then rerun setup. Deleting the Node on the website or leaving a new session does not clear local membership. To deliberately detach all old memberships, run setup --reset-node; it requires idle native sessions and preserves a Mesh state backup. The running Node was not restarted.`);
+  }
+}
 function procInfo(pid) {
   try {
     const stat=fs.readFileSync(`/proc/${pid}/stat`,'utf8');
@@ -145,7 +155,7 @@ function options(args) {
   const o={};
   const names={'--hub':'hub','--token-file':'tokenFile','--node-token-file':'tokenFile','--admin-token-file':'adminTokenFile','--node-id':'nodeId','--node-name':'nodeName','--codex':'codex','--daemon-socket':'daemonSocket','--service':'service','--skills-dir':'skillsDir'};
   for(let i=0;i<args.length;i++){
-    const a=args[i];if(a==='--skip-daemon-version-check'||a==='--check-daemon-version'){if(o.skipDaemonVersionCheck!==undefined)throw new Error('Choose only one daemon version policy flag');o.skipDaemonVersionCheck=a==='--skip-daemon-version-check';continue;}if(['--non-interactive','--manager','--help','--json'].includes(a)){o[a.slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=true;continue;}
+    const a=args[i];if(a==='--skip-daemon-version-check'||a==='--check-daemon-version'){if(o.skipDaemonVersionCheck!==undefined)throw new Error('Choose only one daemon version policy flag');o.skipDaemonVersionCheck=a==='--skip-daemon-version-check';continue;}if(['--non-interactive','--manager','--help','--json','--reset-node'].includes(a)){o[a.slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=true;continue;}
     if(!names[a]||!args[i+1]||args[i+1].startsWith('--'))throw new Error(`Unknown or missing option ${a}; see codex-mesh setup --help`);
     o[names[a]]=args[++i];
   }return o;
@@ -172,6 +182,7 @@ async function setup(o,context) {
   }
   try {
     const file=path.join(root,'installation.json');const old=fs.existsSync(file)?json(file):null;
+    if(o.resetNode&&(!old||o.manager))throw new Error('--reset-node requires an existing Node installation and cannot be used with --manager');
     const managerFile=path.join(root,'management.json');const managerSaved=fs.existsSync(managerFile)?json(managerFile):null;
     const pending=o.nonInteractive||o.manager?null:pendingEnrollment(root);
     if(pending&&o.nodeName&&o.nodeName!==pending.node_name)throw new Error(`Saved browser authorization uses node name "${pending.node_name}"; resume it with that name or explicitly use --node-token-file`);
@@ -197,12 +208,12 @@ async function setup(o,context) {
     const validateGrant=grant=>validateHubCompatibility(grant,context.version);
     let token,grant;
     const authorize=async()=>{
-      if(o.nonInteractive)throw new Error('Non-interactive setup requires --node-token-file FILE or a saved credential. Run interactive setup to authorize this machine in a browser.');
+      if(o.nonInteractive&&!pendingEnrollment(root)?.authorized)throw new Error('Non-interactive setup requires --node-token-file FILE or a saved credential. Run interactive setup to authorize this machine in a browser.');
       const controller=new AbortController();const interrupt=()=>controller.abort();process.on('SIGINT',interrupt);
-      try {({token,grant}=await browserEnrollment({root,hub,nodeName:o.nodeName,version:context.version,request,validateGrant,signal:controller.signal}));}
+      try {({token,grant}=await browserEnrollment({root,hub,nodeName:o.nodeName,version:context.version,request,validateGrant,signal:controller.signal,deferActivation:true}));}
       finally {process.removeListener('SIGINT',interrupt);}
     };
-    if(!o.tokenFile&&((!o.nonInteractive&&pendingEnrollment(root))||!fs.existsSync(tokenFile))) await authorize();
+    if(!o.tokenFile&&((pendingEnrollment(root)&&(!o.nonInteractive||pendingEnrollment(root).authorized))||!fs.existsSync(tokenFile))) await authorize();
     else {
       token=readToken(tokenFile);
       try {grant=await request(hub,'/v1/node/check',token);validateGrant(grant);}
@@ -227,24 +238,40 @@ async function setup(o,context) {
     if(!fs.existsSync(binary)){fs.copyFileSync(context.binary,binary,fs.constants.COPYFILE_EXCL);fs.chmodSync(binary,0o700);}
     if(hash(binary)!==hash(context.binary))throw new Error('Stable binary checksum mismatch');
     const skillsDir=path.resolve(o.skillsDir||old?.skillsDir||process.env.CODEX_MESH_SKILLS_DIR||path.join(os.homedir(),'.agents/skills'));
-    const state={root,version:context.version,packageName:JSON.parse(fs.readFileSync(path.join(context.packageRoot,'package.json'))).name,status:'pending',hub,nodeId,nodeName:o.nodeName||old?.nodeName||os.hostname(),codex,daemonSocket:d.socket,projectScope:'enrolled_session_cwd',service,skillsDir,binary,socket:path.join(root,'mcp.sock'),nodeConfig:path.join(root,'node.json'),unit:'codex-mesh-'+crypto.createHash('sha256').update(root).digest('hex').slice(0,12)+'.service'};
+    const previousNode=old&&fs.existsSync(old.nodeConfig)?json(old.nodeConfig):null;
+    const replaceState=o.resetNode||old&&old.nodeId!==nodeId;
+    const stateDir=replaceState?path.join(root,'state-'+crypto.randomUUID()):old?.stateDir||previousNode?.state_dir||path.join(root,'state');
+    const state={root,version:context.version,packageName:JSON.parse(fs.readFileSync(path.join(context.packageRoot,'package.json'))).name,status:'pending',hub,nodeId,nodeName:o.nodeName||old?.nodeName||os.hostname(),codex,daemonSocket:d.socket,projectScope:'enrolled_session_cwd',service,skillsDir,binary,stateDir,socket:path.join(root,'mcp.sock'),nodeConfig:path.join(root,'node.json'),unit:'codex-mesh-'+crypto.createHash('sha256').update(root).digest('hex').slice(0,12)+'.service'};
     const current=mcp(codex);
     if(current&&!matchesMcp(current,old||state))throw new Error('Existing mesh MCP registration is unmanaged; preserve it or explicitly remove it before setup');
     const target=path.join(skillsDir,'codex-mesh');
     if(fs.existsSync(target)&&(!fs.existsSync(path.join(target,'.codex-mesh-npm'))||fs.lstatSync(target).isSymbolicLink()))throw new Error('Existing codex-mesh Skill is unmanaged; move it aside explicitly before setup');
-    const node={node_id:nodeId,node_name:state.nodeName,hub_url:hub.replace(/^http:/,'ws:').replace(/^https:/,'wss:'),token_file:path.join(root,'node.token'),state_dir:path.join(root,'state'),codex,app_server_endpoint:'unix://'+d.socket,stock_message_input:true,local_mcp_socket:state.socket,auto_wake:true,max_auto_wakes:20};
-    const different=!old||old.binary!==binary||!fs.existsSync(state.nodeConfig)||JSON.stringify(json(state.nodeConfig))!==JSON.stringify(node)||readToken(path.join(root,'node.token'))!==token||old.service!==service;
+    const node={node_id:nodeId,node_name:state.nodeName,hub_url:hub.replace(/^http:/,'ws:').replace(/^https:/,'wss:'),token_file:path.join(root,'node.token'),state_dir:stateDir,codex,app_server_endpoint:'unix://'+d.socket,stock_message_input:true,local_mcp_socket:state.socket,auto_wake:true,max_auto_wakes:20};
+    const different=o.resetNode||!old||old.binary!==binary||!fs.existsSync(state.nodeConfig)||JSON.stringify(json(state.nodeConfig))!==JSON.stringify(node)||readToken(path.join(root,'node.token'))!==token||old.service!==service;
     let running=old&&serviceAlive(old);
-    if(running&&different) {
-      const health=await localHealth(old.socket);
-      if(health.enrolled_count||health.active_count)throw new Error('Upgrade/configuration deferred: enrolled sessions may have work. Leave Mesh in those sessions, then rerun setup; the running Node is unchanged');
-      await stopService(old);running=false;
+    if(old&&(running&&different||o.resetNode||old.nodeId!==nodeId)) {
+      const membership=localMembership(old,context);
+      const health=running?await localHealth(old.socket):{node_id:old.nodeId,active_count:0};
+      if(membership.node_id!==old.nodeId)throw new Error('Saved Node identity does not match local state; refusing to restart it');
+      verifyUpgrade(health,membership,o.resetNode);
+      if(o.resetNode) {
+        const verified=localMembership(old,context,'--check-idle');
+        if(verified.idle!==true)throw new Error('Reset deferred: enrolled native sessions are active or could not be verified idle. Finish their work, then rerun setup --reset-node; the running Node was not restarted.');
+      }
+      if(running){await stopService(old);running=false;}
+      if(replaceState) {
+        const resetToken=path.join(root,'reset.token');
+        write(resetToken,token+'\n');
+        try {command(context.binary,['node-reset-hub','--config',old.nodeConfig,'--hub',hub,'--token-file',resetToken,'--node-id',nodeId],{timeout:30000});}
+        finally {fs.rmSync(resetToken,{force:true});}
+        console.log(`Previous local Mesh state preserved at ${membership.state_dir}. Setup will use fresh Mesh state; explicitly join desired native sessions afterward.`);
+      }
     }
     if(old?.process&&!running&&old.service==='process'&&procInfo(old.process.pid)&&!ownedProcess(old.process))throw new Error('Saved Node PID ownership does not match; refusing to control another process');
     if(running&&old.process)state.process=old.process;
     write(file,state); // Pending until actual Node/MCP/Skill checks pass.
     write(path.join(root,'node.token'),token+'\n');write(state.nodeConfig,node);
-    if(o.tokenFile||o.nonInteractive)fs.rmSync(path.join(root,'enrollment.json'),{force:true});
+    fs.rmSync(path.join(root,'enrollment.json'),{force:true});
     if(!running)await startService(state);
     safeManagedSkill(state,path.join(context.packageRoot,'skills/codex-mesh'));
     command(codex,['mcp','add','mesh','--',state.binary,'mcp','--socket',state.socket]);
@@ -260,12 +287,13 @@ async function setup(o,context) {
 }
 async function inspect(state,context,requireReady=true) {
   const checks=[];
-  async function check(name,fn,fix){try{await fn();checks.push({name,ok:true});}catch(error){checks.push({name,ok:false,fix:error.message?error.message+'; '+fix:fix});}}
-  await check('configuration',()=>{privateDir(state.root);privateFile(path.join(state.root,'installation.json'));privateFile(state.nodeConfig);const node=json(state.nodeConfig);if(node.node_id!==state.nodeId||node.local_mcp_socket!==state.socket||state.projectScope!=='enrolled_session_cwd')throw Error();if(requireReady&&state.status!=='ready')throw Error();if(state.version!==context.version)throw Error();},'Run codex-mesh setup again with this version; incomplete setup is not ready.');
+  async function check(name,fn,fix){try{const details=await fn();checks.push({name,ok:true,...(details?{details}:{})});}catch(error){checks.push({name,ok:false,fix:error.message?error.message+'; '+fix:fix});}}
+  await check('configuration',()=>{privateDir(state.root);privateFile(path.join(state.root,'installation.json'));privateFile(state.nodeConfig);const node=json(state.nodeConfig);if(node.node_id!==state.nodeId||node.local_mcp_socket!==state.socket||state.stateDir&&node.state_dir!==state.stateDir||state.projectScope!=='enrolled_session_cwd')throw Error();if(requireReady&&state.status!=='ready')throw Error();if(state.version!==context.version)throw Error();},'Run codex-mesh setup again with this version; incomplete setup is not ready.');
   await check('binary/Skill version',()=>{if(command(state.binary,['--version'])!==`codex-mesh ${context.version}`||hash(state.binary)!==hash(context.binary))throw Error();const text=fs.readFileSync(path.join(state.skillsDir,'codex-mesh/SKILL.md'),'utf8');if(!text.includes(`version: "${context.version}"`)||text!==fs.readFileSync(path.join(context.packageRoot,'skills/codex-mesh/SKILL.md'),'utf8'))throw Error();},'Run setup to refresh stable binary and managed Skill; leave enrolled sessions before upgrading.');
   await check('node credential/Hub',async()=>{const grant=await request(hubUrl(state.hub),'/v1/node/check',readToken(path.join(state.root,'node.token')));validateHubCompatibility(grant,context.version);if(grant.node_id!==state.nodeId)throw Error();},'Check private node token (chmod 600), SSH tunnel/Hub URL, node UUID, Mesh protocol and Hub major version.');
   await check('owning Codex daemon interfaces',async()=>{const d=daemon(state.codex,state.daemonSocket);if(d.socket!==state.daemonSocket)throw Error();await daemonCapabilities(context.binary,d.socket);},'Start a reachable owning ordinary Codex daemon with the required interfaces; rerun setup if its socket changed.');
   await check('Node service',async()=>{if(!serviceAlive(state))throw Error();const h=await localHealth(state.socket);if(h.node_id!==state.nodeId||h.version!==context.version||!h.hub_connected)throw Error();},'Inspect private node.log and rerun setup. Never restart the user Codex daemon for a Mesh upgrade.');
+  await check('local Mesh membership',()=>{const membership=localMembership(state,context);if(membership.node_id!==state.nodeId)throw new Error('Local Node identity mismatch');return {enrolled_count:membership.enrolled_count,archived_count:membership.archived_count,left_count:membership.left_count,sessions:membership.sessions};},'Inspect the known local Mesh memberships; website deletion does not clear them. Use setup --reset-node only to deliberately detach idle enrolled sessions.');
   await check('MCP registration',()=>{if(!matchesMcp(mcp(state.codex),state))throw Error();},'Run setup in the same CODEX_HOME used by your ordinary Codex.');
   await check('MCP initialize/tools',()=>{const messages=[{jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'mesh-doctor',version:context.version}}},{jsonrpc:'2.0',id:2,method:'tools/list',params:{}}];const output=command(state.binary,['mcp','--socket',state.socket],{input:messages.map(m=>JSON.stringify(m)+'\n').join('')});const replies=output.split('\n').map(JSON.parse);if(!replies.find(r=>r.id===1&&r.result)||replies.find(r=>r.id===2)?.result?.tools?.length!==8)throw Error();},'Repair the managed Node/socket and rerun setup; doctor never calls mesh_join.');
   await check('Skill installation',()=>{const target=path.join(state.skillsDir,'codex-mesh');if(!fs.existsSync(path.join(target,'.codex-mesh-npm'))||fs.lstatSync(target).isSymbolicLink())throw Error();},'Run setup with the intended --skills-dir and open/reload a Codex session.');
@@ -283,7 +311,7 @@ export function savedAgentArgs(args) {
 }
 export async function main(args,context) {
   const [action,...rest]=args;const o=options(rest);
-  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL [--node-token-file FILE] [--node-id UUID]\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nFirst interactive setup asks for a node display name (default: hostname), then prints a browser authorization link; use your existing authorized management token in the browser. If the saved node token receives HTTP 401, interactive setup offers browser reauthorization; declining preserves the old token.\nScripted setup requires a saved credential or --node-token-file FILE; --node-name defaults to the hostname; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nProject access follows explicitly joined native sessions and their canonical working directories. Setup does not ask for or validate project directories; remote creates require an already joined project on the destination. Native sandbox and approval policies remain unchanged.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nSetup and doctor probe required daemon interfaces without session access or inference; daemon versions are informational. Deprecated --skip-daemon-version-check and --check-daemon-version are accepted but cannot bypass interface checks.\nHub compatibility requires the same major version and Mesh protocol 1, including for 0.x releases.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; compatible Hub releases do not need an upgrade. No install hooks restart services.`);return;}
+  if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL [--node-token-file FILE] [--node-id UUID]\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE] [--reset-node]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nFirst interactive setup asks for a node display name (default: hostname), then prints a browser authorization link; use your existing authorized management token in the browser. If the saved node token receives HTTP 401, interactive setup offers browser reauthorization; declining preserves the old token.\nScripted setup requires a saved credential or --node-token-file FILE; --node-name defaults to the hostname; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nProject access follows explicitly joined native sessions and their canonical working directories. Setup does not ask for or validate project directories; remote creates require an already joined project on the destination. Native sandbox and approval policies remain unchanged.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nSetup and doctor probe required daemon interfaces without session access or inference; daemon versions are informational. Deprecated --skip-daemon-version-check and --check-daemon-version are accepted but cannot bypass interface checks.\nHub compatibility requires the same major version and Mesh protocol 1, including for 0.x releases.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; compatible Hub releases do not need an upgrade. No install hooks restart services.\nRecovery: setup --reset-node deliberately detaches all old local memberships after verifying their native sessions are idle using metadata only. Previous Mesh state stays in its original private directory; new state starts empty and requires explicit rejoin. Active or unverified sessions still block reset. Deleting a Node on the website does not clear local membership. Doctor --json reports local enrolled, archived and left counts.`);return;}
   if(o.skipDaemonVersionCheck!==undefined)console.error('Daemon version flags are deprecated; required daemon interface checks always run.');
   if(action==='setup')return setup(o,context);
   const root=home();const file=path.join(root,'installation.json');let checks;
@@ -295,6 +323,6 @@ export async function main(args,context) {
     catch {checks=[{name:'browser authorization',ok:false,fix:'Saved authorization is invalid or has unsafe permissions; inspect private enrollment.json and rerun setup.'}];}
   }else checks=[{name:'configuration',ok:false,fix:'Run codex-mesh setup (or setup --manager for management-only use).'}];
   if(o.json)console.log(JSON.stringify({version:context.version,ok:checks.every(c=>c.ok),checks},null,2));
-  else for(const c of checks)console.log(`${c.ok?'OK':'FAIL'} ${c.name}${c.fix?' — '+c.fix:''}`);
+  else for(const c of checks)console.log(`${c.ok?'OK':'FAIL'} ${c.name}${c.details?' — '+JSON.stringify(c.details):''}${c.fix?' — '+c.fix:''}`);
   if(checks.some(c=>!c.ok))process.exitCode=1;
 }

@@ -47,7 +47,7 @@ const pause=(ms,signal)=>new Promise((resolve,reject)=>{
 function terminalState(state) {
   if(['denied','cancelled','expired'].includes(state))throw new Error(`Browser authorization ${state}; rerun setup to request authorization again.`);
 }
-export async function browserEnrollment({root,hub,nodeName,version,request,validateGrant,signal,log=console.log,openBrowser=browser,sleep=pause,now=()=>Date.now()}) {
+export async function browserEnrollment({root,hub,nodeName,version,request,validateGrant,signal,deferActivation=false,log=console.log,openBrowser=browser,sleep=pause,now=()=>Date.now()}) {
   const file=path.join(root,pendingName);
   let state=pendingEnrollment(root);
   if(state&&state.hub!==hub)throw new Error('Pending browser authorization belongs to a different Hub; resume it with that Hub or explicitly use --node-token-file.');
@@ -70,8 +70,10 @@ export async function browserEnrollment({root,hub,nodeName,version,request,valid
     write(file,state);
   }
   verificationUrl(state.verification_uri,hub,state.request_id);
-  log(`Open this link to authorize this machine:\n${state.verification_uri}\nConfirmation code: ${state.user_code}\nEnter your management token in the browser only. Waiting for authorization…`);
-  openBrowser(state.verification_uri);
+  if(!state.authorized) {
+    log(`Open this link to authorize this machine:\n${state.verification_uri}\nConfirmation code: ${state.user_code}\nEnter your management token in the browser only. Waiting for authorization…`);
+    openBrowser(state.verification_uri);
+  }
   const endpoint='/v1/enrollment/'+state.request_id;
   for(;;) {
     if(signal?.aborted)throw new Error('Authorization interrupted; rerun setup to resume.');
@@ -86,15 +88,18 @@ export async function browserEnrollment({root,hub,nodeName,version,request,valid
       const grant=await request(hub,'/v1/node/check',state.token);
       if(grant.node_id!==state.node_id)throw new Error('Authorized node identity does not match this authorization request.');
       if(validateGrant)validateGrant(grant);
-      const tokenFile=path.join(root,'node.token');
-      if(fs.existsSync(tokenFile))checkFile(tokenFile);
-      const temporary=tokenFile+'.new-'+crypto.randomUUID();
-      const fd=fs.openSync(temporary,'wx',0o600);
-      try{fs.writeFileSync(fd,state.token+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-      fs.renameSync(temporary,tokenFile);
+      if(!deferActivation) {
+        const tokenFile=path.join(root,'node.token');
+        if(fs.existsSync(tokenFile))checkFile(tokenFile);
+        const temporary=tokenFile+'.new-'+crypto.randomUUID();
+        const fd=fs.openSync(temporary,'wx',0o600);
+        try{fs.writeFileSync(fd,state.token+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+        fs.renameSync(temporary,tokenFile);
+      }
       await request(hub,endpoint+'/complete',state.claim,{});
-      fs.rmSync(file);
-      log('Machine authorized. Node credential saved privately; no Codex session enrolled.');
+      if(deferActivation){state.authorized=true;write(file,state);}
+      else fs.rmSync(file);
+      log(deferActivation?'Machine authorized. Node credential staged privately until setup can switch safely; no Codex session enrolled.':'Machine authorized. Node credential saved privately; no Codex session enrolled.');
       return {token:state.token,grant};
     }
     if(result.status!=='pending')throw new Error('Hub returned an invalid authorization status.');

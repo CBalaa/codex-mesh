@@ -266,6 +266,44 @@ its reported `setup.lock`, and rerun. Do not delete runtime databases to repair 
 installation. Failed setup may leave a **managed** Node running; doctor and the
 pending record identify it, and rerun repairs it without creating a second Node.
 
+### Unreleased local membership recovery
+
+The published npm 0.7.1 package has a local health-count bug: its enrolled count
+also includes left and archived records. This can defer an upgrade even after
+every original session leaves. The current source fixes the count and reads
+actual local membership using the new binary when upgrading an older Node.
+
+Deleting a Node on the website revokes its Hub credential and removes Hub records;
+it does not erase the machine's local enrollment database. A new Codex session
+leaving Mesh affects only its own native thread. The source's local leave is
+idempotent and commits locally even if Hub synchronization fails. An offline leave
+returns `hub_synced:false`; its left record is retained for later synchronization.
+
+The following command is available in the unreleased source, **not** in the
+published 0.7.1 package:
+
+```sh
+codex-mesh setup --reset-node
+codex-mesh doctor --json
+```
+
+`--reset-node` explicitly detaches all prior local memberships. Setup first
+checks that the managed Node has no active work and that each enrolled native
+thread is idle, using metadata only. Active, unverified or unreachable enrolled
+threads prevent reset. After stopping the managed Mesh Node, setup preserves
+the entire previous Mesh state directory and starts with a separate empty one.
+The old path is printed for recovery. Ordinary Codex and its native histories
+remain in place. Desired original sessions must explicitly rejoin afterward.
+No Hub upgrade is required. Doctor JSON includes local enrolled, archived and
+left counts and only the already enrolled native thread IDs.
+
+Browser approval is staged privately until setup can switch safely; it no longer
+changes the running Node's credential before admission. A deferred approved
+request resumes without another browser approval. For the older package's
+already replaced credential, reset also reconciles exact prior local enrolled
+IDs still advertised under the replacement Node, using that Node's credential.
+The managed Node must be stopped before this cleanup so it cannot republish them.
+
 ## Maintainer build (not required by users)
 
 ```sh

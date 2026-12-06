@@ -55,6 +55,24 @@ enum Command {
         #[arg(long)]
         socket: PathBuf,
     },
+    /// Inspect explicit local Mesh membership without reading native history.
+    NodeState {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        check_idle: bool,
+    },
+    /// Reconcile only known local memberships after stopping the managed Node.
+    NodeResetHub {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        hub: String,
+        #[arg(long)]
+        token_file: PathBuf,
+        #[arg(long)]
+        node_id: String,
+    },
     /// Authenticated metadata and session router (loopback only without TLS).
     Hub {
         #[arg(long, default_value = "127.0.0.1:9010")]
@@ -126,6 +144,17 @@ async fn main() -> Result<()> {
             );
             Ok(())
         }
+        Command::NodeState { config, check_idle } => {
+            let report = node::membership::inspect(&config, check_idle).await?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        Command::NodeResetHub {
+            config,
+            hub,
+            token_file,
+            node_id,
+        } => node::membership::reconcile_hub(&config, &hub, &token_file, &node_id).await,
         Command::Hub {
             bind,
             database,

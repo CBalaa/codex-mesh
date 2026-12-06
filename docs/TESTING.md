@@ -6,6 +6,33 @@ native TUI evidence predates removal of the management launcher; its dedicated
 terminal smoke harness and dependency list have been removed. Ordinary Codex
 MCP/Skill tests and native App Server transport checks remain supported.
 
+## Local Node membership recovery (unreleased)
+
+Keep the original published npm 0.7.1 archive unchanged and stage the current
+source separately. The targeted probe compares both clients against the original
+Hub 0.7.0 executable and an isolated ordinary Codex daemon:
+
+```sh
+.mesh/venv/bin/python scripts/probe-node-recovery.py \
+  --candidate /private/current-source-candidate.tgz \
+  --legacy /private/published-codex-mesh-0.7.1.tgz \
+  --hub /private/published-hub-0.7.0 \
+  --evidence .mesh/node-recovery/result.json
+```
+
+This requires the existing test venv/websockets dependency and ordinary Codex's
+normal model configuration/authentication. Only new fixture threads are used.
+One model turn persists the native fixture; another holds a harmless fixture
+dynamic tool to verify active work blocks reset. No native histories are read.
+The probe reproduces legacy left-record counts, a new thread's failed leave,
+revoked-credential/offline leave, exact membership admission and recovery using
+`setup --reset-node`. It checks preserved native identity/daemon, separate old/new
+state, no automatic reenrollment and unchanged Hub version. This is one host's
+isolated recovery check, not a physical multi-machine or production rollout.
+The replacement token is saved before deferred setup, and the probe waits until
+the old Node republishes its original membership under that credential. The
+recovery must clear that exact Hub membership as well as isolate local state.
+
 ## Workspace checks
 
 ```sh

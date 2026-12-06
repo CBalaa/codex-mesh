@@ -54,3 +54,12 @@ installation requires publication of that version. Do not install the unrelated 
 An existing unmanaged Mesh Skill/MCP registration must be migrated explicitly;
 setup refuses to overwrite it. A changed setup is deferred while sessions are
 enrolled; ask them to leave before upgrading. Preserve local approvals/sandbox.
+
+Unreleased recovery: website Node deletion does not clear local memberships, and
+leaving a new session does not leave other original sessions. Published 0.7.1 also
+counts left/archived records incorrectly during upgrade. The source fixes this
+and supports `setup --reset-node` after verifying only enrolled native threads are
+idle. It preserves the old Mesh state directory and creates empty state without
+stopping ordinary Codex or automatically rejoining any thread. The published
+0.7.1 package does not yet contain this flag. Do not join a session just to make
+leave available; unjoined leave is idempotent in the corrected source.

@@ -176,3 +176,21 @@ test('only a rejected saved interactive credential offers browser reauthorizatio
   assert.equal(shouldOfferReauthorization(rejected,{tokenFile:'/private/node.token'}),false);
   for(const status of [400,403,404,500,undefined])assert.equal(shouldOfferReauthorization({status},{}),false);
 });
+
+test('setup can stage approved credentials without changing the running Node token and resume without opening a browser',async()=>fixture(async f=>{
+  const tokenFile=path.join(f.root,'node.token'),oldToken='t'.repeat(48);
+  fs.writeFileSync(tokenFile,oldToken+'\n',{mode:0o600});
+  f.setHandler(input=>{
+    if(input.url.endsWith('/start'))return f.initial;
+    if(input.url.endsWith('/poll'))return {status:'approved'};
+    if(input.url==='/v1/node/check')return {node_id:f.initial.node_id};
+    return {status:'completed'};
+  });
+  const approved=await browserEnrollment({...f,deferActivation:true,log:()=>{},openBrowser:()=>{}});
+  assert.equal(fs.readFileSync(tokenFile,'utf8'),oldToken+'\n');
+  assert.equal(pendingEnrollment(f.root).authorized,true);
+  const resumed=await browserEnrollment({...f,deferActivation:true,log:()=>{},openBrowser:()=>assert.fail('approved credential should not reopen browser')});
+  assert.equal(resumed.token,approved.token);
+  assert.equal(fs.readFileSync(tokenFile,'utf8'),oldToken+'\n');
+  assert.equal(f.requests.filter(input=>input.url.endsWith('/start')).length,1);
+}));

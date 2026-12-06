@@ -328,6 +328,7 @@ struct Node {
     turn_admission: tokio::sync::Mutex<()>,
 }
 
+pub mod membership;
 mod projects;
 mod stock;
 
@@ -954,18 +955,7 @@ impl Node {
     }
 
     fn leave_local(&self, id: &str) -> Result<Value> {
-        ensure!(self.joined(id)?, "session is not joined on this Node");
-        let mut agent: Value = serde_json::from_str(&self.db.lock().unwrap().query_row(
-            "SELECT agent FROM sessions WHERE session_id=?1",
-            [id],
-            |row| row.get::<_, String>(0),
-        )?)?;
-        agent["membership_status"] = json!("left");
-        self.db.lock().unwrap().execute(
-            "UPDATE sessions SET joined=0,agent=?2 WHERE session_id=?1",
-            params![id, agent.to_string()],
-        )?;
-        Ok(json!({"session_id":id,"membership_status":"left"}))
+        membership::leave(&self.db.lock().unwrap(), id)
     }
 
     async fn dispatch(&self, method: &str, p: Value) -> Result<Value> {
@@ -1584,16 +1574,23 @@ impl Node {
         if name == "mesh_join" {
             return self.dispatch("node.join", json!({"session_id":id})).await;
         }
+        if name == "mesh_leave" {
+            let known = self.owned(id)?;
+            let mut result = self.leave_local(id)?;
+            result["hub_synced"] = json!(if known {
+                self.hub("mesh.leave", json!({"session_id":id}))
+                    .await
+                    .is_ok()
+            } else {
+                false
+            });
+            return Ok(result);
+        }
         ensure!(self.owned(id)?, "tool caller thread not owned by Node");
         if name == "mesh_whoami" {
             return Ok(
                 json!({"session_id":id,"node_id":self.config.node_id,"node_name":self.config.node_name}),
             );
-        }
-        if name == "mesh_leave" {
-            let result = self.hub("mesh.leave", json!({"session_id":id})).await?;
-            self.leave_local(id)?;
-            return Ok(result);
         }
         if name == "mesh_wait" {
             let seconds = args["timeout_seconds"].as_u64().unwrap_or(10).min(30);

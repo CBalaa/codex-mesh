@@ -74,10 +74,11 @@ impl Node {
                         );
                         let request: Value = serde_json::from_str(&line)?;
                         if request["op"] == "health" {
-                            let joined = node.agents()?;
+                            let agents = node.agents()?;
+                            let membership = membership::snapshot(&node.db.lock().unwrap())?;
                             let busy = node.busy.lock().await;
-                            let active = joined.iter().filter(|a| a["session_id"].as_str().is_some_and(|id| busy.contains(id))).count();
-                            return Ok(json!({"version":env!("CARGO_PKG_VERSION"),"node_id":node.config.node_id,"hub_connected":node.peer.read().await.is_some(),"enrolled_count":joined.len(),"active_count":active}));
+                            let active = agents.iter().filter(|agent| agent["session_id"].as_str().is_some_and(|id| busy.contains(id))).count();
+                            return Ok(json!({"version":env!("CARGO_PKG_VERSION"),"node_id":node.config.node_id,"hub_connected":node.peer.read().await.is_some(),"enrolled_count":membership["enrolled_count"],"archived_count":membership["archived_count"],"left_count":membership["left_count"],"active_count":active}));
                         }
                         let id = request["thread_id"]
                             .as_str()
@@ -98,7 +99,7 @@ impl Node {
                         );
                         // Join performs loaded-owner and canonical cwd verification. Other
                         // calls can act only as already explicitly enrolled local threads.
-                        if tool != "mesh_join" {
+                        if !matches!(tool, "mesh_join" | "mesh_leave") {
                             ensure!(node.joined(id)?, "explicit mesh_join is required first");
                         }
                         node.tool(

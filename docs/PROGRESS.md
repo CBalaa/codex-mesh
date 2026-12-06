@@ -1,5 +1,14 @@
 # Progress
 
+Unreleased recovery fix, 2026-12-06: setup now reads exact local enrollment
+instead of trusting older Nodes' health totals, which also counted left/archived
+records. Local leave succeeds without Hub connectivity and is idempotent for
+unjoined threads. Explicit `setup --reset-node` verifies enrolled native threads
+are idle, preserves old Mesh state and uses a separate empty directory. Changing
+Node UUID also isolates state after admission. This source change is **not** in
+the published npm 0.7.1; no new publication, push or deployment is performed.
+The current investigation concerns LEGION; its live local database was not read.
+
 Release status, 2026-12-06: the user-selected npm **0.7.1** is published and
 independently verified; `latest` points to 0.7.1. Public download/integrity and
 fresh global/npx installation checks pass **15/15**. Setup no longer asks for
@@ -1367,3 +1376,55 @@ against the unchanged original Hub 0.7.0. Users update npm, leave joined session
 before changed setup, then rerun setup/doctor and explicitly rejoin. The ld Hub
 requires no update or restart. No GitHub Release, Git push or daily service
 upgrade was performed by this npm publication.
+
+## 2026-12-06 — local enrollment recovery after website Node deletion (unreleased)
+
+The user reported a new native thread could not leave Mesh and setup remained
+deferred after website Node deletion and successful machine reauthorization.
+Code inspection found three distinct causes: website deletion is Hub-local;
+`agents()` includes reconciliation records for left/archived sessions but health
+counted all of them as enrolled; and local leave waited for successful Hub RPC
+before clearing the local joined bit. A newly opened unjoined thread cannot
+leave some other original thread's membership.
+
+Node health and source setup now use exact `sessions.joined=1` enrollment. The
+new packaged `node-state` helper reads only the managed local Mesh database and
+supports metadata-only idle checks of already enrolled IDs. Thus a new package
+can safely upgrade an older running Node with false historical enrollment totals.
+Doctor reports the actual local joined IDs and joined/archived/left counts.
+
+Leave is local-first and idempotent, revoking project grants even offline. Known
+left records remain available for best-effort Hub sync and reconnect publication;
+an unknown native ID creates no record and is never advertised. Normal changed
+setup still defers for joined or active work. Diagnostics include actual counts,
+original thread IDs and the difference between Hub deletion and local membership.
+
+`setup --reset-node` explicitly detaches old local memberships only after the
+managed Node has no active work and enrolled native metadata confirms idle.
+Unavailable, active, unknown or mismatched native responses prevent reset. The
+original state directory is preserved in full; a fresh private directory prevents
+prior identity grants/messages/create journals from carrying into the new Node.
+Desired native sessions need explicit rejoin; no native histories are copied,
+read, interrupted or deleted. A changed Node UUID gets fresh state after the
+normal enrollment guard passes, even without explicit reset.
+
+The saved-new-credential recovery test exposed an additional race: the old Node
+reloads its token file on reconnect and could publish previous memberships under
+the replacement credential. Browser setup now stages approved credentials until
+admission and safely resumes approvals without reopening the browser. Recovery
+from older clients' already replaced live tokens stops only the managed Node,
+holds its state lock and leaves exact known local enrolled IDs advertised under
+the replacement Node over the existing authenticated WebSocket. No management
+credential, Hub update or native thread enumeration is needed.
+
+Formatter, warning-denying Clippy, release build and npm syntax checks pass.
+Workspace tests pass **69**, with **1 opt-in ignored**; npm tests pass **33**.
+The exact final candidate passes **23/23** original-archive recovery checks,
+including forced republication under an already replaced credential, and
+**72/72** real browser/systemd/process/MCP/model regression checks. Both runs use
+the unchanged original Hub 0.7.0 executable. Exact scope and gaps are recorded in
+`docs/TEST_REPORT.md`. The original published 0.7.1 tarball remains unchanged;
+the candidate is stored separately under ignored `.mesh/node-recovery/` and has
+not been published. Hub business logic, schema and protocol are unchanged; the
+existing Hub 0.7.0 requires no update. No production/daily service was changed,
+and no claim is made that LEGION has already recovered.

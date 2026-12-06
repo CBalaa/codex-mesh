@@ -39,6 +39,24 @@ results and notifications do not start loops. Busy/approval-blocked Agents queue
 messages. Restart recovery must consult durable native state before replaying a
 turn; uncertain outcomes require reconciliation rather than duplicate execution.
 
+Local upgrade admission counts only `sessions.joined=1`; left and archived
+records remain available for Hub reconciliation without counting as enrollment.
+Setup reads this exact local state with the new packaged binary, so an older
+running Node's historical aggregate health count cannot permanently block its
+upgrade. Local leave revokes membership and project access before attempting Hub
+synchronization, including when the old Node credential was revoked. Leaving an
+unjoined native thread is an idempotent operation and never creates a record.
+
+The unreleased `setup --reset-node` recovery path deliberately detaches old Mesh
+memberships. It checks native metadata for only known enrolled IDs with
+`thread/read(includeTurns:false)`; active, unavailable, unknown and mismatched
+responses prevent reset. Only the managed Node may be stopped. Setup then uses a
+fresh private Node state directory and preserves the original directory in full;
+no native thread is interrupted, copied, deleted or implicitly rejoined. A changed
+Node UUID also gets fresh state after the enrollment guard passes, avoiding the
+reuse of prior identity grants, messages and create journals. The public 0.7.1
+package predates this recovery path; Hub protocol and schema are unchanged.
+
 MVP security boundary: trusted operators and separately authenticated peer Nodes.
 Remote creates are bounded and restricted to canonical destination directories
 derived from explicitly joined native-session cwd grants, not setup allowlists;
@@ -180,6 +198,17 @@ fail as unverified. Local package/binary/Skill/Node consistency remains exact.
 These compatibility changes start with client 0.7.0; the older 0.6.0 client
 retains its previous checks. No public deployment, publication or
 ordinary daemon restart is an implicit part of upgrading packages.
+
+Unreleased setup stages an approved browser credential in the existing private
+authorization record instead of replacing the live Node token before admission.
+Deferred setup resumes that approval without reopening the browser, revalidates
+the grant and activates the credential only after the managed Node can switch.
+For an older setup that already replaced the live token, explicit reset also
+reconciles stale Hub memberships after stopping the old Node. It queries only
+known local enrolled native IDs and leaves only exact matches owned by the
+currently authenticated Node, using that Node credential over the existing
+authenticated WebSocket and protocol 1 methods. This prevents a fresh local
+state directory from leaving older republished members advertised on the Hub.
 
 
 ## Multi-account isolation (0.6.0)
