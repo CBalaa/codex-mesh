@@ -1,4 +1,4 @@
-# Host setup for packaged Mesh 0.7.1
+# Host setup for packaged Mesh 0.7.2
 
 The Skill supplies instructions; MCP performs actions; a persistent local Node
 receives messages and wakes explicitly enrolled native sessions. Installing or
@@ -46,7 +46,7 @@ supported reload or a new session. Do not call mesh_join merely to diagnose an
 installation. Doctor checks readiness without inference or enrollment.
 
 For an npm/npx MCP entry, first complete host setup, then use the exact authorized
-package version with `npx --yes --package=<package>@0.7.1 codex-mesh mcp --socket
+package version with `npx --yes --package=<package>@0.7.2 codex-mesh mcp --socket
 /private/mesh/mcp.sock`. The Node remains in stable managed storage. The package
 name is `@balababa/codex-mesh` under the maintainer personal scope; registry
 installation requires publication of that version. Do not install the unrelated unscoped `codex-mesh` package.
@@ -55,11 +55,11 @@ An existing unmanaged Mesh Skill/MCP registration must be migrated explicitly;
 setup refuses to overwrite it. A changed setup is deferred while sessions are
 enrolled; ask them to leave before upgrading. Preserve local approvals/sandbox.
 
-Unreleased recovery: website Node deletion does not clear local memberships, and
+Recovery in 0.7.2: website Node deletion does not clear local memberships, and
 leaving a new session does not leave other original sessions. Published 0.7.1 also
-counts left/archived records incorrectly during upgrade. The source fixes this
+counts left/archived records incorrectly during upgrade. Client 0.7.2 fixes this
 and supports `setup --reset-node` after verifying only enrolled native threads are
 idle. It preserves the old Mesh state directory and creates empty state without
 stopping ordinary Codex or automatically rejoining any thread. The published
-0.7.1 package does not yet contain this flag. Do not join a session just to make
-leave available; unjoined leave is idempotent in the corrected source.
+0.7.1 package does not contain this flag. Do not join a session just to make
+leave available; unjoined leave is idempotent in 0.7.2.

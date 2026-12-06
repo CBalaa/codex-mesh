@@ -1428,3 +1428,21 @@ the candidate is stored separately under ignored `.mesh/node-recovery/` and has
 not been published. Hub business logic, schema and protocol are unchanged; the
 existing Hub 0.7.0 requires no update. No production/daily service was changed,
 and no claim is made that LEGION has already recovered.
+
+## 2026-12-06 — npm 0.7.2 release preparation
+
+The user authorized publishing the local membership recovery fix as npm 0.7.2.
+Rust, lockfile, npm, Skill and current installation guidance now identify 0.7.2.
+The original published 0.7.1 archive is preserved for legacy recovery testing.
+The exact archive contains 14 allowlisted files; its SHA-256 is
+`5e7c1a19d446faf795850baafe8f146774728e2056f654242c055c9bf5003e4b` and its
+binary SHA-256 is `47e75fd266a0c07a0dbdc1012fd082db46252a581152281a2ce4b1ee4fc21b17`.
+Cargo fmt, warning-denying workspace Clippy, release build and 69 Rust tests
+(one opt-in test ignored) pass; npm has 33 passing tests. Real isolated checks
+pass 23/23 previous-0.7.1 recovery cases and 72/72 browser, managed-service,
+MCP and real-model regressions with Hub 0.7.0 unchanged. npm publish dry-run
+matches the verified archive. Registry publication and independent public
+install verification are the remaining release steps.
+
+The production Hub does not require an update. No Hub deployment, Git push or
+GitHub Release is part of this npm publication.

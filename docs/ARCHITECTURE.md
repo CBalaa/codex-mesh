@@ -47,7 +47,7 @@ upgrade. Local leave revokes membership and project access before attempting Hub
 synchronization, including when the old Node credential was revoked. Leaving an
 unjoined native thread is an idempotent operation and never creates a record.
 
-The unreleased `setup --reset-node` recovery path deliberately detaches old Mesh
+The 0.7.2 `setup --reset-node` recovery path deliberately detaches old Mesh
 memberships. It checks native metadata for only known enrolled IDs with
 `thread/read(includeTurns:false)`; active, unavailable, unknown and mismatched
 responses prevent reset. Only the managed Node may be stopped. Setup then uses a
@@ -199,7 +199,7 @@ These compatibility changes start with client 0.7.0; the older 0.6.0 client
 retains its previous checks. No public deployment, publication or
 ordinary daemon restart is an implicit part of upgrading packages.
 
-Unreleased setup stages an approved browser credential in the existing private
+Starting with 0.7.2, setup stages an approved browser credential in the existing private
 authorization record instead of replacing the live Node token before admission.
 Deferred setup resumes that approval without reopening the browser, revalidates
 the grant and activates the credential only after the managed Node can switch.

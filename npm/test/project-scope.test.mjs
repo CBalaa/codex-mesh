@@ -5,7 +5,7 @@ import {main} from '../lib/onboarding.mjs';
 test('setup help uses enrolled session projects instead of manual directories',async()=>{
   const original=console.log;const output=[];
   console.log=value=>output.push(value);
-  try{await main(['setup','--help'],{version:'0.7.1'});}finally{console.log=original;}
+  try{await main(['setup','--help'],{version:'0.7.2'});}finally{console.log=original;}
   const help=output.join('\n');
   assert.doesNotMatch(help,/--allow-dir|Allowed project directory|default to your home/);
   assert.match(help,/explicitly joined native sessions/);
@@ -13,5 +13,5 @@ test('setup help uses enrolled session projects instead of manual directories',a
 });
 
 test('removed manual directory option fails before setup side effects',async()=>{
-  await assert.rejects(main(['setup','--allow-dir','/absent/project'],{version:'0.7.1'}),/Unknown or missing option --allow-dir/);
+  await assert.rejects(main(['setup','--allow-dir','/absent/project'],{version:'0.7.2'}),/Unknown or missing option --allow-dir/);
 });

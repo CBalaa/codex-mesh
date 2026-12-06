@@ -2196,3 +2196,37 @@ pending-state/permission doctor repair on that same final candidate. Both fixtur
 runs finish without cleanup warnings. They do not combine an enrolled-session
 reset, systemd and browser approval into one end-to-end case. This is no new
 platform, physical multi-machine or production acceptance claim.
+
+## 2026-12-06 — npm 0.7.2 release validation
+
+The recovery implementation is rebuilt as version 0.7.2. `cargo fmt --all
+--check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`,
+`cargo test --locked --workspace` (69 passed, 1 opt-in ignored),
+`cargo build --release --locked`, all 33 npm tests and `git diff --check` pass.
+
+The final npm archive has 14 allowlisted files and passes checks for exact npm,
+Rust, Skill, manifest and binary versions, executable binary permissions,
+embedded binary SHA-256, pack SHA-1/SHA-512, and absence of install hooks or
+dependencies. Archive SHA-256 is
+`5e7c1a19d446faf795850baafe8f146774728e2056f654242c055c9bf5003e4b`; release
+binary SHA-256 is
+`47e75fd266a0c07a0dbdc1012fd082db46252a581152281a2ce4b1ee4fc21b17`.
+`npm publish --dry-run` reports the same package, version, file count, shasum
+and integrity as the independently inspected archive.
+
+The real isolated legacy recovery test passes 23/23 checks using the actual
+published 0.7.1 archive, an ordinary isolated Codex daemon 0.174.0 (two real
+model turns) and the original Hub 0.7.0. It verifies the revoked/replaced-token
+case, forced legacy republication, local state preservation, reset, explicit
+rejoin, active-session refusal and idempotent/offline leave. Native history reads:
+0. The independent real browser/systemd/process/MCP/model suite passes 72/72
+checks, including Chromium approval, compatibility with Hub 0.7.0, the actual
+daemon interface probes, normal/changed setup, project bounds, remote native
+thread creation, real-model MCP wake/reply, leave and doctor repair. Both test
+runs finish without cleanup warnings. Exact evidence and command logs are in
+ignored `.mesh/release-072/`.
+
+These isolated one-host fixtures do not establish a physical multi-machine or
+production deployment, and LEGION has not been inspected or repaired by these
+tests. The original 0.7.1 archive is unchanged. Registry publication and fresh
+public installation/hash verification remain pending.

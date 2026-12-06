@@ -1,13 +1,14 @@
 # npm installation and ordinary Codex setup
 
-This guide covers npm client release **0.7.1**.
+This guide covers npm client release **0.7.2**.
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-This client release removes setup's manual project-directory configuration.
+This client release repairs local membership and browser reauthorization recovery.
+Manual project-directory configuration was removed in client 0.7.1.
 The existing Linux x86_64 GNU Hub binary remains available in GitHub Release
-v0.7.0; no Hub upgrade is required for client 0.7.1.
+v0.7.0; no Hub upgrade is required for client 0.7.2.
 The unrelated unscoped `codex-mesh` package is not this implementation.
 
 Starting with client 0.7.0, setup/doctor use actual daemon interface probes and
@@ -63,7 +64,7 @@ actual required interfaces; daemon version strings do not determine admission.
 Install the published release:
 
 ```sh
-npm install -g @balababa/codex-mesh@0.7.1
+npm install -g @balababa/codex-mesh@0.7.2
 codex-mesh setup
 codex-mesh doctor
 ```
@@ -209,7 +210,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.7.1.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.7.2.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 
@@ -266,21 +267,20 @@ its reported `setup.lock`, and rerun. Do not delete runtime databases to repair 
 installation. Failed setup may leave a **managed** Node running; doctor and the
 pending record identify it, and rerun repairs it without creating a second Node.
 
-### Unreleased local membership recovery
+### Local membership recovery (0.7.2)
 
 The published npm 0.7.1 package has a local health-count bug: its enrolled count
 also includes left and archived records. This can defer an upgrade even after
-every original session leaves. The current source fixes the count and reads
+every original session leaves. Client 0.7.2 fixes the count and reads
 actual local membership using the new binary when upgrading an older Node.
 
 Deleting a Node on the website revokes its Hub credential and removes Hub records;
 it does not erase the machine's local enrollment database. A new Codex session
-leaving Mesh affects only its own native thread. The source's local leave is
+leaving Mesh affects only its own native thread. Starting with 0.7.2, local leave is
 idempotent and commits locally even if Hub synchronization fails. An offline leave
 returns `hub_synced:false`; its left record is retained for later synchronization.
 
-The following command is available in the unreleased source, **not** in the
-published 0.7.1 package:
+Upgrade to 0.7.2 before using this recovery command; 0.7.1 does not contain it:
 
 ```sh
 codex-mesh setup --reset-node
