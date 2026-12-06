@@ -1,11 +1,11 @@
 # Measured test report
 
-Current scope, **2026-12-06**: preparing the user-authorized 0.7.0 npm/GitHub
-release with daemon interface probes and same-major Hub compatibility (protocol
-1, including 0.x). The published baseline is 0.6.0, which adds multi-account
-isolation, password login and invitation-only registration. The final dated
-sections distinguish source acceptance, release acceptance and publication
-verification. The standalone management TUI
+Current scope, **2026-12-06**: the user-authorized 0.7.0 npm/GitHub release is
+published and independently verified, with daemon interface probes and same-major
+Hub compatibility (protocol 1, including 0.x). The 0.6.0 multi-account isolation,
+password login and invitation-only registration remain. The final dated sections
+distinguish source acceptance, release acceptance and publication verification.
+The standalone management TUI
 launcher remains removed; Hub/web, Node, ordinary Codex MCP/Skill and native
 routing infrastructure remain. Earlier TUI runs are historical evidence and do
 not describe current command availability.
@@ -1735,3 +1735,40 @@ Limits: two logical Nodes on one host, no new cross-machine/public-TLS acceptanc
 Docker build, additional platform or actual future/older-daemon model run.
 Method recognition does not certify all execution semantics. Prior evidence
 remains historical. Registry/GitHub publication will be verified separately.
+
+
+## 2026-12-06 — 0.7.0 publication verification
+
+The authorized release commit/tag target is
+`4e046cd69ee94944ec507cecf2e2f1d9fc800bb9`; remote master and the peeled
+annotated tag matched it after the atomic push. GitHub Release v0.7.0 is
+published, non-draft/non-prerelease and Latest (published at
+`2026-12-06T07:46:33Z`). Its 14,842,168-byte executable and 100-byte checksum
+sidecar were actually downloaded. Sidecar verification, byte comparison with
+the tested executable and execution reporting `codex-mesh 0.7.0` all passed.
+Both source-tag Docker Compose modes are present.
+
+The operator completed npm browser authentication, and publication of the exact
+5,996,461-byte tarball was accepted. The CLI reported processing/propagation;
+initial public metadata still showed latest 0.6.0. Subsequent independent public
+metadata reports version/latest 0.7.0 with publication timestamp
+`2026-12-06T07:50:55.884Z`. This propagation delay was not treated as successful
+registry installation.
+
+| Post-publication check | Measured result |
+| --- | --- |
+| Public version and `latest` | Both **0.7.0** |
+| Registry SHA-1 and SHA-512 integrity | Match the exact candidate values in the preceding section |
+| Actual registry tarball download | SHA-256 `881996a0c6dc663fd7c37cb0a96182053e8f17d551d1721dc70e68184aa9d2fb`, identical to the tested tarball |
+| Fresh global prefix/cache registry install | `codex-mesh 0.7.0`; includes compatibility helper and matching binary manifest |
+| Installed executable SHA-256 | `3293c30528418fbede3074fe0ecae2beb0ac5e68b192c69991268426eefc0c90` |
+| Independent npm-exec registry install | `codex-mesh 0.7.0`; empty temporary cwd, separate fresh cache, executable resolution verified inside that cache |
+| GitHub downloaded executable and sidecar | Checksum, byte comparison and version passed as recorded above |
+
+Evidence: `.mesh/release-070/registry-visible.json`,
+`.mesh/release-070/registry-verification.json` and
+`.mesh/release-070/github-verification.json` (private/ignored). Temporary registry
+verification directories were removed. No installed daily Codex/Mesh,
+production Hub or remote Node was upgraded; compatible Hubs may remain on their
+existing minor/patch release. Publication does not extend the integration scope
+or platform coverage recorded for the candidate.

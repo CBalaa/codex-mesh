@@ -1,11 +1,11 @@
 # Progress
 
-Current scope, 2026-12-06: preparing the user-authorized 0.7.0 npm/GitHub release
-with actual daemon interface probes and same-major Hub compatibility (Mesh
-protocol 1), including 0.x. The published baseline is 0.6.0, with isolated
-multi-account login, invitation-only registration, account management and a Pico
-official-template login page. Publication results will be recorded separately;
-the older 0.6.0 client retains its previous compatibility gates.
+Current scope, 2026-12-06: the user-authorized 0.7.0 npm/GitHub release is
+published and independently verified. It adds actual daemon interface probes and
+same-major Hub compatibility (Mesh protocol 1), including 0.x. The 0.6.0
+multi-account login, invitation-only registration, account management and Pico
+official-template login page remain. The older 0.6.0 client retains its previous
+compatibility gates; upgrading npm to 0.7.0 delivers the new client policy.
 The standalone `codex-mesh tui` launcher remains
 removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
 routing infrastructure are retained. Earlier dated entries are historical
@@ -1125,3 +1125,32 @@ Both runs use two logical Nodes on one host, not new cross-machine acceptance.
 No new Docker build, public TLS, additional platform, future daemon or major
 Hub integration is claimed. No installed daily Codex/Mesh, production Hub or
 remote Node was upgraded. Publication verification follows separately.
+
+
+## 2026-12-06 — 0.7.0 publication verification
+
+Release preparation commit and annotated tag resolve to
+`4e046cd69ee94944ec507cecf2e2f1d9fc800bb9`. The implementation, `master` and
+`v0.7.0` were pushed to the authorized origin. GitHub Release v0.7.0 is published
+as Latest, with the Linux x86_64 GNU executable and SHA-256 sidecar. An actual
+GitHub download passed the sidecar check, byte-for-byte comparison with the tested
+executable and `codex-mesh 0.7.0` execution. Both Docker Compose deployment modes
+are present at the source tag; no container registry image was published.
+
+The operator completed npm's browser publication authentication. Publishing the
+exact verified 14-file tarball was accepted as `@balababa/codex-mesh@0.7.0`.
+After initial propagation, public registry metadata reports version and `latest`
+0.7.0 (publication time `2026-12-06T07:50:55.884Z`). SHA-1 and SHA-512 integrity
+match the dry-run/tested tarball; an actual registry tarball download has SHA-256
+`881996a0c6dc663fd7c37cb0a96182053e8f17d551d1721dc70e68184aa9d2fb`.
+
+A fresh isolated global prefix/cache registry installation reports
+`codex-mesh 0.7.0`, with the installed binary hash matching its manifest and the
+tested executable. Independent npm-exec from an empty temporary cwd and separate
+fresh cache also reports 0.7.0; command resolution was verified to come from that
+cache, not an ambient installation. Temporary verification directories were
+removed. Evidence: `.mesh/release-070/registry-verification.json` and
+`.mesh/release-070/github-verification.json` (ignored).
+
+Compatible existing Hubs do not need an upgrade. No production Hub, remote Node
+or daily Codex/Mesh installation was automatically upgraded during publication.
