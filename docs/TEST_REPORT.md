@@ -1777,8 +1777,9 @@ or platform coverage recorded for the candidate.
 ## 2026-12-06 — ld deployment preparation and real-Docker rehearsal
 
 User scope: update the existing Hub on SSH alias `ld`. Live read-only discovery
-finds Docker Hub **0.6.0**, Mesh protocol 1, loopback 127.0.0.1:9010, an existing
-host Caddy and persistent named volume. Existing public HTTPS validates without
+finds Docker Hub **0.6.0**, Mesh protocol 1, loopback 127.0.0.1:9010 and an existing
+host Caddy. Source Compose declares a named volume, but live Docker labels and
+the actual volume name were not verified. Existing public HTTPS validates without
 TLS bypass and reports the same version. The ordinary SSH user cannot access
 the Docker socket, and non-interactive sudo requires a password. No production
 stop, data backup, image load or container replacement has run.
@@ -1790,7 +1791,7 @@ stop, data backup, image load or container replacement has run.
 | New container executable/user | `codex-mesh 0.7.0`, UID/GID 10001:10001 |
 | Isolated real Docker upgrade/rollback rehearsal | **15/15 passed** |
 | Private updater Python syntax | Passed locally and on ld |
-| Pinned deployment Compose configuration | Passed locally and on ld; same external state volume, loopback listener, no published ports |
+| Pinned deployment Compose configuration | Syntax passed locally and on ld; external volume is declared, but its name and project were inferred from static defaults, not live Docker metadata |
 | Uploaded image, updater, plan and review checksums | Passed |
 | Private updater stopped-SQLite metadata probe | Passed on the actual rehearsal snapshot; source files/ownership preserved |
 | Current production `/health` | Still **0.6.0**, over loopback and verified HTTPS |
@@ -1825,7 +1826,7 @@ artifact is separate from the published GNU npm executable; no hash equality is
 implied. This deployment preparation changes no Rust/npm source and does not
 expand the previously measured 0.7.0 release/platform acceptance.
 
-The staged updater is bound to the observed host/container/Compose service and
+The staged updater is bound to the observed host/container and assumed Compose service and
 refuses stale identity, unexpected state/configuration or active/unknown enrolled
 task state. After a private stopped-state backup it switches only Hub and checks
 same volume, credentials and account/Node/Agent IDs, integrity, verified public
@@ -1833,3 +1834,25 @@ TLS version, login/registration, unauthorized RPC rejection and unchanged Caddy
 PID. On failure after stop it attempts the original image without restoring over
 the database. The full sudo path, actual production backup/rollback and updated
 production Node reconnection remain unexecuted until operator authentication.
+
+## 2026-12-06 — ld ownership preflight failure diagnosis
+
+The operator ran the updater with sudo; it rejected the expected container with
+`Unexpected container owner/service`. The plan's expected `docker` project and
+`hub` service are not both present in the actual labels. Static Compose defaults
+were insufficient evidence of live ownership. The actual labels and state volume
+must be read using an authenticated, filtered Docker inspection before correcting
+the plan; no ownership or volume guard has been relaxed.
+
+| Follow-up check | Measured result |
+| --- | --- |
+| Failure location | Before image tag/load, backup, Hub stop or state-volume access |
+| Loopback and verified public HTTPS `/health` | Both **0.6.0**, protocol 1 |
+| Host Caddy | Active, unchanged PID 637 |
+| Uploaded staging checksums | All five files pass |
+| Production backup/result files | Neither created by the failed preflight |
+| Non-interactive filtered Docker inspection | Rejected: sudo still requires a password in this SSH session |
+| Live project/service/volume identifiers | Pending operator-provided read-only metadata; not guessed |
+
+Only deployment diagnosis/documentation changed. No Rust/npm source changed and
+no regression rerun or successful production activation is claimed.

@@ -1159,8 +1159,10 @@ or daily Codex/Mesh installation was automatically upgraded during publication.
 ## 2026-12-06 — ld Hub update prepared; sudo activation pending
 
 The user authorized updating the existing Hub reached through `ssh ld`.
-Read-only inspection found a running 0.6.0 Docker Hub, an existing host Caddy,
-loopback-only port 9010 and a persistent named state volume. Both loopback and
+Read-only inspection found a running 0.6.0 Docker Hub, an existing host Caddy
+and loopback-only port 9010. Source Compose configuration declares a persistent
+named state volume; live Docker project/service labels and the actual volume
+name were not accessible to the SSH user and were not verified. Both loopback and
 verified public HTTPS `/health` report 0.6.0/protocol 1. Remote Linux x86_64,
 glibc 2.36 and Python 3.11.2 meet the prepared runtime requirements. The host
 Docker socket rejects the SSH user and `sudo -n -l` requires a password; no
@@ -1195,3 +1197,22 @@ Caddy PID 637 remains active. Production backup, container replacement, actual
 sudo updater execution and post-update Node recovery are **pending operator
 authentication**, not passed by the local rehearsal. No Rust/npm source changed;
 the published 0.7.0 regression results above remain the code baseline.
+
+## 2026-12-06 — ld activation stopped at ownership preflight
+
+The operator authenticated sudo and ran the staged updater. It returned
+`RuntimeError: Unexpected container owner/service`. This guard runs immediately
+after read-only inspection, before image tagging/loading, backup creation,
+container stop or any state-volume access. Fresh SSH checks confirm both loopback
+and verified public HTTPS still report **0.6.0**, with Caddy active at PID 637.
+The staging checksums still pass and no backup directory or result file exists.
+
+The plan incorrectly treated the static Compose defaults `docker` and
+`docker_hub-state` as verified live deployment identifiers. The failed guard
+shows that the actual project/service labels do not match the expected
+`docker`/`hub` pair; the actual values and state volume still need an
+authenticated, narrowly filtered Docker inspection. Non-interactive SSH sudo
+continues to require authentication. Do not remove the guard or guess replacement
+identifiers. Production activation is blocked on that read-only operator query,
+not on release publication. No new updater execution or application-code change
+was performed during this diagnosis.
