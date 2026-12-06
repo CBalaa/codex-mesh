@@ -383,6 +383,26 @@ messaging/wake, inbox/leave and recovery. It does
 not inspect private sessions, replace the daily Codex or upgrade the public Hub.
 Use a new evidence path for every run and retain failed evidence separately.
 
+To verify client-only upgrades against an unchanged older Hub, provide a trusted
+local binary of that release:
+
+```sh
+.mesh/venv/bin/python scripts/probe-npm-install.py \
+  --tarball artifacts/npm/balababa-codex-mesh-0.6.0.tgz \
+  --hub-binary /absolute/path/to/codex-mesh-0.5.1 \
+  --evidence .mesh/npm-old-hub-NEW-RUN.json --systemd
+```
+
+The harness records the Hub binary hash/version, verifies the live `/health`
+version, runs setup/doctor, probes all ten actual daemon interfaces and completes
+the genuine MCP query/send/wake/reply/inbox/leave flow. It verifies the Hub
+remains on its original release. This command omits the browser option because
+old Hub login pages can differ from the current browser fixture. It still uses
+real native daemons and models, not mocked transports. Unit tests separately
+reject different major/protocol versions, malformed release strings, unsupported
+methods and unverified errors; saved legacy version-skip policies cannot bypass
+the daemon check.
+
 ## Isolated web management and setup-name acceptance
 
 Build the current Hub, then run the following with the existing ignored

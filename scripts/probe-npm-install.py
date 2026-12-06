@@ -22,6 +22,7 @@ import time
 import tomllib
 import uuid
 import hashlib
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('npm_stock_probe', ROOT/'scripts/probe-stock-mcp.py')
@@ -51,6 +52,10 @@ async def run(args):
     evidence={'runtime':str(runtime),'tarball':str(args.tarball),'tarball_sha256':hashlib.sha256(args.tarball.read_bytes()).hexdigest(),'checks':{},'passed':False,'mock_model':False,'daemon_setup':'new isolated native daemons, original managed package referenced read-only','threads':[]}
     processes=[];clients=[];nodes=[]
     evidence['tarball_sha256']=hashlib.sha256(args.tarball.read_bytes()).hexdigest()
+    if args.hub_binary:
+        args.hub_binary=args.hub_binary.resolve()
+        evidence['hub_binary']=str(args.hub_binary)
+        evidence['hub_sha256']=hashlib.sha256(args.hub_binary.read_bytes()).hexdigest()
     codex=shutil.which('codex')
     original_home=Path.home()
     original_codex=Path(os.environ.get('CODEX_HOME',original_home/'.codex'))
@@ -166,8 +171,11 @@ async def run(args):
         import socket
         with socket.socket() as reserve:
             reserve.bind(('127.0.0.1',0)); reserved_port=reserve.getsockname()[1]
-        hub=start([cli,'hub','--bind',f'127.0.0.1:{reserved_port}','--public-url',f'http://127.0.0.1:{reserved_port}','--database',hubdir/'hub.sqlite','--credentials',hubdir/'credentials.json'],npm_env,'hub')
+        hub_launcher=args.hub_binary or cli
+        evidence['hub_version']=command([hub_launcher,'--version']).stdout.strip()
+        hub=start([hub_launcher,'hub','--bind',f'127.0.0.1:{reserved_port}','--public-url',f'http://127.0.0.1:{reserved_port}','--database',hubdir/'hub.sqlite','--credentials',hubdir/'credentials.json'],npm_env,'hub')
         async def hub_port():
+            if args.hub_binary:return stock.helpers.owned_hub_port(hub)
             # Launcher owns a child Rust Hub; find only its direct owned child.
             childfile=Path(f'/proc/{hub.pid}/task/{hub.pid}/children')
             for pid in childfile.read_text().split():
@@ -181,6 +189,11 @@ async def run(args):
         admin=(hubdir/'admin.token').read_text().strip()
         check('NewHubInitiallyHasNoAgents',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
         hub_url=f'http://127.0.0.1:{port}'
+        direct=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        def hub_health():
+            with direct.open(hub_url+'/health',timeout=10) as response:return json.load(response)
+        initial_health=hub_health()
+        check('ActualHubVersionMatchesSelectedBinary',initial_health['version']==evidence['hub_version'].split()[-1] and initial_health['protocol_version']==1)
         check('ConfiguredBrowserAuthorizationOrigin',True)
         for name in ('a','b'):
             base=runtime/name;base.mkdir(mode=0o700)
@@ -201,6 +214,8 @@ async def run(args):
             command([codex,'app-server','daemon','start'],env)
             daemon=json.loads(command([codex,'app-server','daemon','version'],env).stdout)
             check(name+'IsolatedOwningDaemon',daemon['status']=='running' and str(base) in daemon['socketPath'])
+            interfaces=json.loads(command([cli,'daemon-check','--socket',daemon['socketPath']],env).stdout)
+            check(name+'ActualDaemonInterfaces',interfaces['ok'] and len(interfaces['checks'])==10 and all(item['ok'] for item in interfaces['checks']))
             daemon_env=env.copy()
             if name=='a' and args.systemd:env={**env,'HOME':str(original_home)}
             service='systemd' if name=='a' and args.systemd else 'process'
@@ -298,6 +313,7 @@ async def run(args):
         await stock.local_call(b['installed']['socket'],bc.thread,'mesh_leave')
         await asyncio.sleep(1)
         check('HubHasNoLeftTestMembers',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
+        check('HubVersionUnchangedAfterClientSetup',hub.poll() is None and hub_health()==initial_health)
         # Negative doctor check: only this isolated saved token's mode changes.
         token=a['root']/'node.token';token.chmod(0o644)
         broken=command([cli,'doctor','--json'],a['env'],check_exit=False)
@@ -358,6 +374,7 @@ async def run(args):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tarball',type=Path,required=True)
+    parser.add_argument('--hub-binary',type=Path,help='Use an independently versioned local Hub binary to verify client compatibility')
     parser.add_argument('--evidence',type=Path,required=True)
     parser.add_argument('--browser-enrollment',action='store_true',help='Approve node B first setup in real Chromium using the existing manager token')
     parser.add_argument('--systemd',action='store_true',help='Exercise default managed systemd on node A; only its unique owned unit is touched')

@@ -8,6 +8,7 @@ mod artifacts;
 mod bridge;
 mod capabilities;
 mod credentials;
+mod daemon;
 mod hub;
 mod management;
 mod mcp;
@@ -47,6 +48,10 @@ enum Command {
     },
     /// Expose Mesh tools to ordinary Codex through a private local Node socket.
     Mcp {
+        #[arg(long)]
+        socket: PathBuf,
+    },
+    DaemonCheck {
         #[arg(long)]
         socket: PathBuf,
     },
@@ -112,6 +117,15 @@ async fn main() -> Result<()> {
             json,
         } => management::agents(&hub, &token_file, json).await,
         Command::Mcp { socket } => mcp::run(socket).await,
+        Command::DaemonCheck { socket } => {
+            let report = daemon::inspect(&socket).await?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            anyhow::ensure!(
+                report["ok"] == true,
+                "required Codex daemon interfaces failed verification"
+            );
+            Ok(())
+        }
         Command::Hub {
             bind,
             database,

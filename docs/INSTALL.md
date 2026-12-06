@@ -6,9 +6,14 @@ The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
 Version 0.6.0 is published to npm and the matching Linux x86_64 GNU Hub binary
-is attached to GitHub Release v0.6.0 (verified on 2026-12-06). Upgrade the Hub
-deliberately before connecting 0.6.0 nodes.
+is attached to GitHub Release v0.6.0 (verified on 2026-12-06).
 The unrelated unscoped `codex-mesh` package is not this implementation.
+
+The compatibility changes described here are currently unreleased source changes.
+Published 0.6.0 still uses its historical daemon-version allowlist and exact
+Hub/package release check. The next client release uses actual daemon interface
+probes and accepts Hub releases with the same major version and Mesh protocol.
+This rule explicitly includes 0.x releases; a 0.6 client can use a 0.5.1 Hub.
 
 ## 0.6.0 multi-account and invitation registration
 
@@ -38,8 +43,9 @@ codex-mesh credentials issue --credentials /private/mesh-hub/credentials.json \
   --account-id <account-uuid-from-user-management>
 ```
 
-Upgrade Hub and clients deliberately to 0.6.0; installing the npm package alone
-does not restart or upgrade any service.
+The account and invitation web features require a Hub that implements them
+(0.6.0 or later). Existing client operations can continue against an older Hub
+of the same major version. Installing npm alone does not restart or upgrade any service.
 
 ## Supported runtime
 
@@ -47,9 +53,10 @@ This release packages only **Linux x86_64, glibc >=2.35**, with **Node.js >=24.1
 The measured environment is Ubuntu 22.04, glibc 2.35, Node 24.19.0, npm 11.17.0.
 No macOS, Windows, arm64 or musl artifact is shipped. The launcher rejects them
 explicitly. Native dependencies are those of the shipped Rust artifact (glibc,
-libgcc); consumers need no Rust/compiler/source tree. Ordinary Codex daemon
-0.173.x/0.174.x is the checked compatibility range; 0.174.0 is the real npm
-acceptance target. The daemon must already be running and normally authenticated.
+libgcc); consumers need no Rust/compiler/source tree. The ordinary Codex daemon
+must already be running and normally authenticated. Setup and doctor check its
+actual required interfaces; daemon version strings do not determine admission.
+0.174.0 is the measured native daemon in the current packaged acceptance.
 
 Install the published release:
 
@@ -68,7 +75,8 @@ stdio launcher, setup/doctor and Skill under one version/checksum manifest.
 
 ## Hub and credential provisioning
 
-On the Hub host, install the same tarball/version. Reuse the existing management
+On the Hub host, install a release with the same major version and Mesh protocol
+as the client. Reuse the existing management
 Token; no second management Token is needed. Enable node-enrollment permission
 explicitly for its credential name (the existing deployment uses `web-manager`):
 
@@ -235,14 +243,19 @@ registration and MCP initialize/tools, and installed Skill. It provides fixes an
 exits nonzero on failures. No enrollment or inference occurs. Manager-only doctor
 checks its saved management configuration and authenticated Hub access.
 
-Upgrade npm to the desired exact version, upgrade Hub deliberately, then rerun
-`setup` and `doctor`. No npm install hook restarts running services. If a Node has
+Upgrade npm to the desired version, then rerun `setup` and `doctor`. A Hub with
+the same major version and Mesh protocol does not need upgrading for minor or
+patch client releases, including 0.x. Major-version or protocol changes require
+a deliberate coordinated upgrade; a new server feature requires a Hub that
+implements that feature. No npm install hook restarts running services. If a Node has
 any enrolled sessions, a changed setup is deferred before stopping it. Ask those
 sessions to leave Mesh, then rerun. Unchanged setup is safe to repeat while joined.
 User Codex daemon is never restarted. Keep the existing verified TLS endpoint or secure Hub tunnel running.
-The current setup requires exact Hub/package release versions; it does not
-silently relax that gate for older clients. Plan the Hub and node upgrades
-together, and rerun setup to refresh stable services, MCP and Skill.
+The packaged local binary, Skill, manifest and running managed Node still match
+the selected client release. This local installation consistency check is separate
+from Hub compatibility; rerun setup to refresh the stable services, MCP and Skill.
+Manager-only doctor uses the actual Hub version rather than pinning the saved
+management configuration to the npm release that created it.
 
 Setup records `pending` before side effects and `ready` only after actual checks.
 Interrupted/pending setup is not reported healthy; fix the reported cause and
@@ -283,24 +296,41 @@ its credential and Hub records. Neither removes native Codex history. For verifi
 access, Caddy reverse proxy, external checks and current privilege prerequisites,
 see [PUBLIC_HUB.md](PUBLIC_HUB.md). HTTP remains loopback-only.
 
-## Optional daemon version gate
+## Daemon interface checks
 
-Default setup accepts measured daemon versions 0.173.x/0.174.x. To explicitly try
-another daemon version without upgrading/restarting it, run:
+The local Node attaches to the owning daemon's App Server to verify native thread
+ownership, subscribe to explicitly joined sessions, synchronize state and names,
+create remote sessions and deliver queued/steered peer requests. Hub/web itself
+does not need Codex. Setup and doctor use the packaged Rust transport to initialize
+the actual private Unix endpoint and probe these methods:
+
+- `thread/loaded/list`, `thread/read`, `thread/resume`.
+- `thread/start`, `thread/name/set`.
+- `thread/queue/add`, `thread/queue/start`.
+- `turn/start`, `turn/steer`, `turn/interrupt`.
+
+The current native protocol has no complete method-capability advertisement.
+Each probe sends `params: false`, which the typed request decoder must reject
+before a handler can run. The expected invalid-type response confirms method
+recognition. Unknown methods are reported as unsupported; disconnects, timeouts,
+generic errors and unexpected successes are unverified and fail the check with
+the affected method names. No native sessions are enumerated, read, created,
+resumed, renamed or given input, and no inference starts.
+
+To run the diagnostic separately:
 
 ```sh
-codex-mesh setup --skip-daemon-version-check
-codex-mesh doctor
+codex-mesh daemon-check --socket /absolute/private/daemon.sock
 ```
 
-The boolean policy is saved as `skipDaemonVersionCheck` in the private
-`installation.json`; subsequent setup and doctor reuse it. Doctor labels the
-skipped version check explicitly. Re-enable the default with
-`codex-mesh setup --check-daemon-version`. Both flags work with non-interactive
-setup; they are mutually exclusive. Only the version gate is bypassed: running
-daemon discovery, private owned socket checks, actual Node startup/connectivity,
-MCP and all sandbox/approval rules still apply. This does not certify 0.172.0
-native queue/steer compatibility.
+Daemon/CLI version strings remain diagnostic information. The old
+`--skip-daemon-version-check` and `--check-daemon-version` flags are accepted as
+deprecated no-ops; neither they nor a saved `skipDaemonVersionCheck` field can
+bypass interface checks. New installation records omit that field. Private socket
+ownership/mode and kernel peer checks, Node startup, MCP, sandbox and approval
+checks remain in force. A successful probe confirms interface recognition, not
+every parameter, notification or execution semantic; real MCP/wake integration
+tests are still required to establish behavior for a new daemon.
 
 First-time setup defaults the allowed directory to the current user home (`~`),
 in both interactive and non-interactive modes. Saved allowlists remain unchanged

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import {daemon, daemonVersionPolicy} from '../lib/onboarding.mjs';
+import {daemon} from '../lib/onboarding.mjs';
 
 async function fixture(run) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-daemon-version-'));
@@ -24,37 +24,28 @@ async function fixture(run) {
   finally {await new Promise(resolve => server.close(resolve)); fs.rmSync(root, {recursive: true, force: true});}
 }
 
-test('unverified daemon requires explicit opt-out and preserves actual version', async () => {
+test('daemon discovery accepts older, newer and unknown versions without a version gate', async () => {
   await fixture(({codex, socket, writeVersion}) => {
-    writeVersion('0.172.0');
-    assert.throws(() => daemon(codex), /Unverified Codex daemon 0\.172\.0/);
-    const result = daemon(codex, undefined, true);
-    assert.equal(result.version, '0.172.0');
-    assert.equal(result.socket, socket);
-    writeVersion('0.174.0');
-    assert.equal(daemon(codex).version, '0.174.0');
+    for(const version of ['0.172.0','0.174.0','0.200.0','1.0.0','']) {
+      writeVersion(version);
+      const result=daemon(codex);
+      assert.equal(result.version,version);
+      assert.equal(result.socket,socket);
+    }
   });
 });
 
-test('skipping version check still requires running daemon and protected socket', async () => {
+test('daemon discovery still requires running daemon and protected socket', async () => {
   await fixture(({root, codex, socket, writeVersion}) => {
     writeVersion('0.172.0', {status: 'stopped'});
-    assert.throws(() => daemon(codex, undefined, true), /not running/);
+    assert.throws(() => daemon(codex), /not running/);
     writeVersion('0.172.0');
     fs.chmodSync(socket, 0o666);
-    assert.throws(() => daemon(codex, undefined, true), /must be private/);
+    assert.throws(() => daemon(codex), /must be private/);
     fs.chmodSync(socket, 0o600);
     fs.chmodSync(root, 0o755);
-    assert.throws(() => daemon(codex, undefined, true), /must be private/);
+    assert.throws(() => daemon(codex), /must be private/);
     fs.chmodSync(root, 0o700);
-    assert.equal(daemon(codex, undefined, true).version, '0.172.0');
+    assert.equal(daemon(codex).version, '0.172.0');
   });
-});
-
-test('daemon version policy defaults strict, persists opt-out and allows reenabling', () => {
-  assert.equal(daemonVersionPolicy({}), false);
-  assert.equal(daemonVersionPolicy({skipDaemonVersionCheck: true}), true);
-  assert.equal(daemonVersionPolicy({}, {skipDaemonVersionCheck: true}), true);
-  assert.equal(daemonVersionPolicy({skipDaemonVersionCheck: false}, {skipDaemonVersionCheck: true}), false);
-  assert.equal(daemonVersionPolicy({skipDaemonVersionCheck: true}, {skipDaemonVersionCheck: false}), true);
 });

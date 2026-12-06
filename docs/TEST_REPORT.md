@@ -1580,3 +1580,88 @@ Independent `/tmp` `npm exec` with a fresh cache also returned 0.6.0. An initial
 version-specific 404 was propagation delay, not accepted as failure evidence; the
 subsequent version list and all installation checks passed. Temporary fixtures
 were removed. No production or daily installation was upgraded.
+
+
+## 2026-12-06 — daemon interfaces and independent Hub/client releases
+
+Scope: source-only compatibility changes, with no version bump/publication.
+The published 0.6.0 package is unchanged. Hub implementation, native patches,
+authentication/enrollment boundaries and local sandbox/approval policies are
+unchanged. Source setup/doctor now check ten actual daemon methods; Hub admission
+uses equal release major numbers and Mesh protocol 1, including 0.x. The local
+client binary/manifest/Skill/Node must still match the installed package.
+
+Environment: Linux x86_64, Ubuntu 22.04, glibc 2.35, Rust/Cargo 1.95.0,
+Node 24.19.0, npm 11.17.0, ordinary CLI/owning daemon 0.174.0 and the existing
+ignored Python environment with websockets 15.0.1.
+
+### Local regression
+
+- `cargo fmt --all --check`: passed.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings`: passed.
+- `cargo test --locked --workspace`: **60 passed / 1 opt-in ignored**.
+- `cargo build --release --locked`: passed.
+- `npm test`: **26 passed**, including same-major older/newer releases,
+  different-major/protocol/malformed-version rejection, private daemon socket
+  enforcement, browser grant validation with token preservation, explicit
+  missing-interface errors before service changes, doctor diagnostics despite a
+  saved legacy version opt-out, and proxy-free manager checks on an older Hub.
+- Python harness syntax and `git diff --check`: passed.
+- Rust transport fixtures verify all probe parameters are invalid, unknown
+  methods with either native error encoding are rejected, and generic errors
+  cannot count as supported interfaces. These fixtures are not real Codex.
+
+### Actual daemon probe
+
+`target/release/codex-mesh daemon-check --socket` against the running owning
+0.174.0 daemon passed **10/10 methods**: loaded-list/read/resume/start/name-set,
+queue-add/start and turn-start/steer/interrupt. Probes initialize a separate
+authenticated frontend and send `params: false`; the typed decoder rejects them
+before a session handler can run. No histories or session IDs are queried, no
+session is resumed/created, no input is delivered and no model turn starts.
+Evidence: `.mesh/compatibility/daemon-0174.json`.
+
+### Actual old-Hub packaged acceptance
+
+Built a local 14-file npm tarball labelled 0.6.0 and ran:
+
+```sh
+.mesh/venv/bin/python scripts/probe-npm-install.py \
+  --tarball artifacts/npm/balababa-codex-mesh-0.6.0.tgz \
+  --hub-binary .mesh/compatibility/hub-0.5.1 \
+  --evidence .mesh/compatibility/npm-hub-051.json --systemd
+```
+
+Result: **50/50 checks passed**, `passed=true`, `mock_model=false`. The Hub is
+the real binary extracted from the prior 0.5.1 local artifact, not a synthetic
+version response. Its live `/health` reports 0.5.1 before and after the workflow.
+The new package was installed only into isolated global/npx prefixes, with two
+new HOME/CODEX_HOME daemons and test-native threads. Systemd and process Node
+setup/doctor/repeated setup, genuine Skill/MCP discovery, failed setup repair,
+manager-only setup/doctor, read-only agents, native model join/query/send,
+automatic wake, actual MCP result 899, inbox/leave and Hub membership cleanup all
+passed. Changed setup while enrolled is still deferred, and unsafe credentials
+still make doctor fail. The Hub was not upgraded or replaced during the run.
+
+Exact SHA-256 values:
+
+- New Mesh release executable:
+  `31394aec890530ba7b0f7903d34f3c063bec266e674baca84d5f635c259f2e57`.
+- Tested local npm tarball:
+  `750a148dedcfbe1915fae93e423a9b64fd261f0eabbba6f0b982e14f7269a4ba`.
+- Unchanged 0.5.1 Hub executable:
+  `4cb6a9456342720ef4200a06a20ed2525ee5eeab996797e85de643d7ee01cb28`.
+
+One fixture daemon's graceful stop timed out. Its recorded process identity and
+test CODEX_HOME were verified before terminating only its daemon/children; the
+evidence retains this cleanup note. Other fixture processes and the unique
+systemd service were stopped/removed. Daily Codex remains running.
+
+Limits: this is two logical Nodes on one physical host, not new cross-machine
+acceptance. No new Chromium, public TLS, future-major Hub, other-platform or
+actual older/future-daemon model test ran. Browser compatibility and unusual
+daemon versions are fixture tests; successful interface recognition does not
+certify every field, event or execution semantic. No installed daily configuration,
+production service, remote Node, upstream source/patch, registry or Git remote
+was modified. Tests/evidence/credentials/build outputs remain ignored; a future
+npm release is needed before registry users receive the source policy.

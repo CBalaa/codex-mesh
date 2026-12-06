@@ -3,8 +3,10 @@
 Current scope, 2026-12-06: the 0.6.0 npm/GitHub release is published with isolated
 multi-account login, invitation-only registration, account management and a Pico
 official-template login page.
-The published npm/GitHub baseline remains 0.5.1, whose saved-Token HTTP 401
-reauthorization is already released. The standalone `codex-mesh tui` launcher remains
+Unreleased source changes now use actual daemon interface probes and same-major
+Hub compatibility (Mesh protocol 1), including 0.x. The published 0.6.0 client
+still has the previous compatibility gates; no new release is implied.
+The standalone `codex-mesh tui` launcher remains
 removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
 routing infrastructure are retained. Earlier dated entries are historical
 evidence, not new acceptance results for this release candidate.
@@ -1031,3 +1033,54 @@ A fresh isolated global prefix/cache installed from the registry and returned
 then the package/version list became public and all checks passed. Temporary
 install/download fixtures were removed. No production Hub, remote Node, daily
 Codex installation or Docker registry was changed.
+
+
+## 2026-12-06 — capability-based daemon checks and same-major Hub compatibility
+
+Read the repository instructions, architecture, progress and original objective
+before implementation. Traced the ordinary MCP path: the per-host Node attaches
+to the owning daemon's App Server for native identity/ownership checks, explicit
+session subscription, task/name synchronization and queue/steer delivery. Hub and
+the web dashboard do not execute Codex or require a daemon on the Hub host.
+
+Replaced the 0.173/0.174 daemon-version allowlist with ten required-interface
+probes on the actual private Unix endpoint. New Rust `daemon-check --socket`
+reuses AppServer initialization, socket-mode/ownership and kernel-peer checks.
+Probes send invalid typed parameters, never valid session operations. Recognized
+parameter rejection confirms method recognition; unknown methods fail as
+unsupported and other results fail as unverified. Structured native error codes
+are preserved rather than inferred from a flattened error string. Setup runs
+this before managing services; doctor repeats it and names failing methods.
+Old version flags remain deprecated no-ops and saved skip policies cannot bypass
+the probe. New state no longer saves the skip flag. No daemon restart is needed.
+
+Shared Hub compatibility validation now requires equal release major numbers
+and Mesh protocol 1, explicitly including all 0.x minor/patch releases. Token
+setup, browser-approved grants, ordinary doctor and management-only setup/doctor
+share the policy. Local package/manifest/binary/Skill/managed-Node consistency is
+still exact. Manager settings do not need refreshing just because npm changed.
+New server features require an implementing Hub, not a blanket release match.
+
+Measured: formatter and locked warning-denied all-target Clippy passed; **60 Rust
+tests passed / 1 opt-in ignored**, **26 npm tests passed**, release build,
+Python syntax and diff checks passed. Actual owning daemon 0.174.0 passed **10/10
+interface probes** without session access or inference. A locally packed source
+client (still labelled 0.6.0, not republished) completed **50/50 checks** against
+the actual unchanged 0.5.1 Hub binary: isolated global/npx installation,
+systemd/process Nodes, setup/doctor/repeat/repair, manager-only access, genuine
+model MCP join/query/send/automatic wake/result 899/inbox/leave and final Hub
+membership cleanup. The harness records the old Hub hash and verifies its live
+version remains 0.5.1. Evidence: `.mesh/compatibility/npm-hub-051.json` and
+`.mesh/compatibility/daemon-0174.json` (private, ignored).
+
+One test-owned native daemon's graceful stop timed out; the harness verified its
+ownership and terminated only that daemon/children, recording the cleanup note.
+The other isolated daemon, Nodes, unique user service and Hub were stopped.
+This is a one-host/two-logical-Node acceptance, not a new three-machine run.
+Browser grant compatibility is unit-tested; no new Chromium run was performed.
+Actual 0.172/future daemon behavior is not claimed: metadata admission tests use
+fixtures, and method recognition alone does not prove all execution semantics.
+No upstream patches, installed daily Codex/Skill/MCP, production Hub, remote Node,
+publication or push were changed. A future npm client release is still required
+to deliver this policy to users; minor client upgrades then need only local
+setup/doctor, not a matching Hub upgrade. Exact hashes are in TEST_REPORT.md.

@@ -29,6 +29,12 @@ Use `codex-mesh setup --help` for interactive, managed service and isolation
 options. Default setup uses a systemd user service and installs a stable binary;
 no daemon restart or replacement is needed. Never pass token values as arguments.
 Hub access uses authenticated SSH loopback forwarding until verified TLS exists.
+Source setup/doctor probe the daemon's required native interfaces rather than
+gating on its version. Legacy version-skip flags cannot bypass interface checks.
+Hub compatibility uses the same major version and Mesh protocol, including 0.x;
+minor/patch client upgrades do not require a Hub upgrade. New Hub features still
+require server support. These policy changes await a client release; published
+0.6.0 retains the previous checks.
 
 MCP registration and Skill installation are per host/client. A newly opened
 ordinary Codex session can discover them; an already loaded client may need its

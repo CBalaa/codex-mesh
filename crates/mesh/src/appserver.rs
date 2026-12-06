@@ -4,7 +4,7 @@
 //! Explicit project-owned endpoints may be attached without starting another
 //! runtime. Default daemons are never discovered or attached automatically.
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -21,7 +21,21 @@ use tokio_tungstenite::tungstenite::{
 };
 
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
-type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<std::result::Result<Value, String>>>>>;
+type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<std::result::Result<Value, Value>>>>>;
+
+#[derive(Debug)]
+pub struct RpcError {
+    pub method: String,
+    pub error: Value,
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "App Server {}: {}", self.method, self.error)
+    }
+}
+
+impl std::error::Error for RpcError {}
 
 enum Input {
     Stdio(tokio::sync::Mutex<Option<ChildStdin>>),
@@ -283,7 +297,12 @@ impl AppServer {
             .await
             .with_context(|| format!("App Server request timed out: {method}; outcome unknown"))?
             .with_context(|| format!("App Server request channel closed: {method}"))?;
-        response.map_err(|error| anyhow!("App Server {method}: {error}"))
+        response.map_err(|error| {
+            anyhow::Error::new(RpcError {
+                method: method.into(),
+                error,
+            })
+        })
     }
 
     pub async fn notify(&self, method: &str, params: Value) -> Result<()> {
@@ -391,7 +410,7 @@ fn fail_pending(pending: &Pending, reason: String) {
             .unwrap_or_else(std::sync::PoisonError::into_inner),
     );
     for (_, sender) in entries {
-        let _ = sender.send(Err(reason.clone()));
+        let _ = sender.send(Err(json!({"message":reason})));
     }
 }
 
@@ -573,11 +592,11 @@ fn dispatch_message(
             .remove(&id.to_string());
         if let Some(sender) = sender {
             let response = if let Some(error) = message.get("error") {
-                Err(error.to_string())
+                Err(error.clone())
             } else if let Some(result) = message.get("result") {
                 Ok(result.clone())
             } else {
-                Err("response contained neither result nor error".into())
+                Err(json!({"message":"response contained neither result nor error"}))
             };
             let _ = sender.send(response);
         }

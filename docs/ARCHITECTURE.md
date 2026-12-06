@@ -160,9 +160,17 @@ old Token remains until a replacement has authenticated and been atomically
 saved. Explicit token files, non-interactive setup, transport failures and version
 mismatches never enter this prompt. The authenticated grant determines the Node
 UUID after reauthorization and recovery; an explicit `--node-id` is still checked.
-Non-interactive setup never waits for human browser approval. Exact Hub/package
-release checks remain in place (protocol version 1); clients and Hub must be
-deliberately upgraded to the same release. No public deployment, publication or
+Non-interactive setup never waits for human browser approval. Hub/package
+compatibility requires the same major version and Mesh protocol version 1,
+explicitly including 0.x releases. Minor/patch client upgrades do not require a
+matching Hub upgrade. New server features still require a Hub implementing them.
+Setup and doctor probe required methods on the actual owning daemon instead of
+using its version as a compatibility gate. They reuse the Rust App Server
+transport and send invalid typed parameters, never accessing session state or
+starting inference. Unknown methods are unsupported; ambiguous probe results
+fail as unverified. Local package/binary/Skill/Node consistency remains exact.
+These are unreleased source changes; the published 0.6.0 client retains its old
+checks. No public deployment, publication or
 ordinary daemon restart is an implicit part of upgrading packages.
 
 
