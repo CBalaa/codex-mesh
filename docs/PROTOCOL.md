@@ -412,3 +412,20 @@ approval binds the enrollment to that account. CLI poll/complete/cancel still us
 the independent claim secret and do not accept a browser password. The Mesh
 protocol version remains 1, while Hub/package exact release checks move together
 to the candidate release.
+
+
+## Invitation registration
+
+`POST /v1/invitations` requires any enabled account session and returns a random
+64-hex invitation code plus its 24-hour expiry. The Hub stores only its SHA-256
+digest and shows the plaintext once. `GET /v1/invitations` lists only the caller's
+IDs/status/expiry/invitee name, never code digests. `POST
+/v1/invitations/{id}/revoke` works only for the caller's unused, unrevoked invite.
+
+`POST /v1/auth/register` accepts `{invitation_code,username,password}` and creates
+only a non-admin account. An immediate SQLite transaction rechecks that the code
+is unknown, unused, unexpired and unrevoked, creates the account and marks it used.
+Concurrent registrations therefore have one winner; duplicate usernames or other
+account-creation failures roll back redemption. The initial `owner` is created
+manually and invitations cannot grant administrator privileges or alter an existing
+account. The same login rate limits and same-origin requirements apply.

@@ -2,7 +2,7 @@ use super::*;
 use crate::accounts;
 use anyhow::ensure;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 fn table_exists(db: &Connection, name: &str) -> Result<bool> {
     Ok(db.query_row(
@@ -82,6 +82,10 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
         version <= SCHEMA_VERSION,
         "database schema is newer than this Hub"
     );
+    if version == 1 {
+        super::invites::initialize(db)?;
+        db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
     if version == SCHEMA_VERSION {
         accounts::initialize(db)?;
         db.execute_batch("PRAGMA foreign_keys=ON; UPDATE nodes SET online=0;")?;
@@ -92,6 +96,7 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
         accounts::initialize(db)?;
         create_tables(db, true)?;
         super::enrollment::initialize(db)?;
+        super::invites::initialize(db)?;
         db.execute_batch("PRAGMA foreign_keys=ON; UPDATE nodes SET online=0;")?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         return Ok(());
@@ -122,6 +127,7 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
             "UPDATE enrollments SET account_id='legacy' WHERE account_id IS NULL",
             [],
         )?;
+        super::invites::initialize(&tx)?;
         check_foreign_keys(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;

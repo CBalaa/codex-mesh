@@ -1,7 +1,8 @@
 # Progress
 
 Current scope, 2026-12-06: the locally verified 0.6.0 candidate adds isolated
-multi-account login, account management and a Pico official-template login page.
+multi-account login, invitation-only registration, account management and a Pico
+official-template login page.
 The published npm/GitHub baseline remains 0.5.1, whose saved-Token HTTP 401
 reauthorization is already released. The standalone `codex-mesh tui` launcher remains
 removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
@@ -942,7 +943,7 @@ client/Node Tokens are available through `credentials issue --account-id`.
 Measured on the final candidate: formatter and warning-denied locked Clippy passed;
 **57 Rust passed / 1 conditional ignored**, **23 npm tests**, real two-account
 WebSocket **39/39**, authorization HTTP **21/21**, Chromium orchestration **11/11**
-plus browser **25/25**, real 0.5.1 migration **22/22**, and final npm global/npx,
+plus browser **26/26**, real 0.5.1 migration **22/22**, and final npm global/npx,
 systemd/process, browser and genuine model workflow **58/58**. Both Compose modes
 validated. Local Docker image `codex-mesh-hub:0.6.0` built and fresh initialization
 plus an actual 0.5.1 container-volume upgrade preserved manager/Node credentials
@@ -960,3 +961,51 @@ push, production Hub upgrade, remote Node change or daily Codex modification was
 performed. Public-domain ACME/multi-user load and a new three-machine native run
 remain unverified; shared SQLite/host resource fairness is bounded by documented
 limits, not presented as full performance isolation.
+
+
+## 2026-12-06 — invitation-only registration added to 0.6.0 candidate
+
+Any enabled account can now issue one-time 64-hex invitations valid for 24 hours.
+Only SHA-256 digests are stored; plaintext is returned once. Inviters see/revoke
+only their own invitations. Registration at `/register` always creates a normal
+non-admin account, using an immediate SQLite transaction for invitation validation,
+account creation and code redemption. Concurrent use has one winner, username
+failure does not consume a code, and revoked/expired/used codes are rejected.
+The manually initialized `owner` remains the bootstrap account. Schema advances to
+version 2 by adding the invite table without discarding prior data.
+
+The registration page and inviter dashboard reuse the existing local Pico/static
+UI. Registered users can generate/copy codes and view status/expiry/invitee; no
+plaintext is persisted in browser storage. Account/Mesh tenant boundaries are
+unchanged.
+
+Measured after this addition: **58 Rust passed / 1 conditional ignored** and **23
+npm tests** passed; real two-account/invitation transport **51/51** passed,
+including concurrent redemption, hashing, used/revoked/expired rejection, scoped
+list/revoke, invited password login and non-admin permissions. Real 0.5.1
+migration advanced to schema 2 with **23/23 checks**. Chromium orchestration
+**11/11** plus **30 browser checks** passed, including owner-generated invitation,
+public invitation registration and the invited user's separate empty Mesh. The
+register page was visually inspected at `.mesh/060-register.png`.
+
+A rebuilt Docker image reported `codex-mesh 0.6.0` and performed real owner login,
+invitation creation, single-use registration and invited login. Image ID:
+`sha256:6852df31dc0326011f32fff7fcfcec8847a0ce5d3324a050a0631a28c2c26f8a`.
+Candidate binary SHA-256:
+`d70ca952d0b10704ea00cdb53407d0388775d243c066113b6111d118fa6cc35a`.
+Final tarball SHA-256:
+`29f53e94ed3c5378dceb52f3c1b9cc436a8cebe0cd07279af228dfbcb187b5f2`.
+No production deployment, Git push, package publication or registry-image push
+was performed.
+
+
+## 2026-12-06 — invitation candidate full regression
+
+The exact final 0.6.0 tarball also passed the complete **58/58** packaged workflow
+(`.mesh/npm-install-invites-060.json`): global/npx, systemd/process Nodes, real
+Chromium initial authorization and saved-Token reauthorization, genuine model
+join/query/send/automatic wake/result 899/inbox/leave and Hub membership cleanup.
+The evidence has `mock_model=false` and `passed=true`. Both isolated native daemon
+graceful stops timed out; the harness then terminated only processes verified as
+test-owned, which it recorded in `cleanup_notes`. No test failure or production
+service interruption occurred. No Git push, release or deployment is performed.

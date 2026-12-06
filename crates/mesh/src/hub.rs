@@ -29,6 +29,8 @@ use uuid::Uuid;
 mod account_web;
 #[path = "enrollment.rs"]
 mod enrollment;
+#[path = "invites.rs"]
+mod invites;
 #[path = "schema.rs"]
 mod schema;
 

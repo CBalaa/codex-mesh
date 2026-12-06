@@ -208,6 +208,6 @@ available for scripts. This change does not deploy or upgrade the public Hub.
 The activation link returns to `/login` when no session exists. Users authenticate
 with their own username/password; the compatible manager Token remains available
 for `owner`. Metadata and decisions bind to that account, and another account
-receives an unknown-enrollment response. There is no public registration or
-cross-account approval. Existing confirmation codes, claim secrets, HTTPS and
+receives an unknown-enrollment response. Registration requires a valid one-time
+invitation code; there is no unrestricted public registration or cross-account approval. Existing confirmation codes, claim secrets, HTTPS and
 loopback-only Hub requirements remain unchanged.

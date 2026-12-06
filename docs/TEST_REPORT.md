@@ -1,8 +1,8 @@
 # Measured test report
 
 Current scope, **2026-12-06**: the locally verified 0.6.0 candidate adds
-multi-account isolation and password login; the final dated section records its
-acceptance. The published baseline remains 0.5.1. The standalone management TUI
+multi-account isolation, password login and invitation-only registration; the
+final dated sections record acceptance. The published baseline remains 0.5.1. The standalone management TUI
 launcher remains removed; Hub/web, Node, ordinary Codex MCP/Skill and native
 routing infrastructure remain. Earlier TUI runs are historical evidence and do
 not describe current command availability.
@@ -1460,7 +1460,7 @@ login. Protocol version remains 1; source/package versions are 0.6.0.
 | Native patch replay | 8 patches / 70 upstream files matched |
 | `probe-multi-account.py` | **39/39 passed**, `.mesh/multi-account-060.json` |
 | `probe-enrollment-http.py` | **21/21 passed**, `.mesh/enrollment-http-060.json` |
-| `probe-web-management.py` | **11 orchestration + 25 browser checks passed**, `.mesh/web-management-060.json` |
+| `probe-web-management.py` | **11 orchestration + 26 browser checks passed**, `.mesh/web-management-060.json` |
 | `probe-account-migration.py` | **22/22 passed**, `.mesh/account-migration-060-dev.json` |
 | Final packaged workflow | **58/58 passed**, `.mesh/npm-install-060.json` |
 | Compose / Docker | Both configurations valid; image built and reports 0.6.0 |
@@ -1512,3 +1512,51 @@ as final acceptance. No production defect is claimed from those harness mistakes
 No new three-machine run, production deployment, Git push, package publication or
 registry-image push occurred. Account deletion and distributed/performance-grade
 isolation remain outside this candidate.
+
+
+## 2026-12-06 — invitation registration lifecycle
+
+`invites.rs` stores only invitation digests, inviter, expiry, revocation and
+invitee. Codes have a 24-hour lifetime, per-account/global active limits and
+inviter-only revocation. The immediate registration transaction serializes code
+redemption and non-admin account creation; duplicate usernames roll back
+redemption. The first `owner` remains manually initialized.
+
+Measured results:
+
+- Rust **58 passed / 1 conditional ignored**; npm **23/23**.
+- `probe-multi-account.py`: **51/51**, `.mesh/multi-account-invites-060-retry3.json`.
+  Two simultaneous registrations with the same code produced exactly one success;
+  another use returned 400. The database contained only the code's SHA-256. Used,
+  revoked and expired codes were rejected, Bob could not list/revoke Alice's invite,
+  and the invited user had password login but no admin rights.
+- Real migration: **23/23**, `.mesh/account-migration-invites-060.json`; all old
+  records remained under `owner`, schema version is 2 and the invite table exists.
+- Chromium: **11 orchestration + 30 browser checks**, `.mesh/web-management-invites-060.json`.
+  Owner generated a valid code in the dashboard, then the invitee registered via
+  the Pico `/register` page, logged in and saw an independent empty Mesh. The code
+  never appeared in a URL. The page was visually checked in `.mesh/060-register.png`.
+- Container: real owner login, invitation creation, one successful registration,
+  duplicate-use rejection and invited login passed with rebuilt image
+  `sha256:6852df31dc0326011f32fff7fcfcec8847a0ce5d3324a050a0631a28c2c26f8a`.
+
+Candidate executable SHA-256:
+`d70ca952d0b10704ea00cdb53407d0388775d243c066113b6111d118fa6cc35a`;
+tarball SHA-256:
+`29f53e94ed3c5378dceb52f3c1b9cc436a8cebe0cd07279af228dfbcb187b5f2`.
+Test containers, volumes and credentials were removed. No production Hub, remote
+Node, registry or daily installation was changed.
+
+
+## 2026-12-06 — full packaged regression for invitation candidate
+
+The final tarball passed **58/58 checks** with `passed=true` and
+`mock_model=false`, evidence `.mesh/npm-install-invites-060.json`. It exercised
+real global/npx installations, systemd/process Nodes, Chromium authorization and
+reauthorization, and genuine model join/query/send/automatic wake/result 899/
+inbox/leave, ending with no joined test members on the isolated Hub.
+
+Both isolated native daemon graceful stops timed out. The fixture then terminated
+only daemon/child processes verified as belonging to that test and recorded this
+in `cleanup_notes`; it is not hidden as a clean stop and is not a failed Mesh check.
+No unrelated Codex daemon, production Hub or remote service was changed.

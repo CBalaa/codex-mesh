@@ -40,9 +40,23 @@ struct Disabled {
     disabled: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Register {
+    invitation_code: String,
+    username: String,
+    password: String,
+}
+
 pub(super) fn router() -> Router<Arc<Hub>> {
     Router::new()
         .route("/v1/auth/login", post(login))
+        .route("/v1/auth/register", post(register))
+        .route(
+            "/v1/invitations",
+            get(list_invitations).post(create_invitation),
+        )
+        .route("/v1/invitations/{id}/revoke", post(revoke_invitation))
         .route("/v1/account/password", post(change_password))
         .route(
             "/v1/admin/accounts",
@@ -313,5 +327,102 @@ async fn change_password(
             web_no_store(response)
         }
         Err(_) => web_no_store(StatusCode::NOT_FOUND.into_response()),
+    }
+}
+
+async fn register(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(request): Json<Register>,
+) -> Response {
+    if !same_origin(&hub, &headers) {
+        return web_no_store(StatusCode::FORBIDDEN.into_response());
+    }
+    let name = crate::accounts::username(&request.username).unwrap_or_default();
+    if auth_limited(&hub, &headers, peer, &format!("register:{name}")) {
+        return web_no_store(StatusCode::TOO_MANY_REQUESTS.into_response());
+    }
+    let encoded = match crate::accounts::hash_password_async(request.password).await {
+        Ok(encoded) => encoded,
+        Err(_) => {
+            return web_no_store(
+                (
+                    StatusCode::BAD_REQUEST,
+                    "password must contain 12-256 bytes",
+                )
+                    .into_response(),
+            );
+        }
+    };
+    let mut db = hub.db.lock().expect("database lock");
+    match super::invites::redeem(
+        &mut db,
+        &request.invitation_code,
+        &request.username,
+        &encoded,
+    ) {
+        Ok(account) => web_no_store(Json(account.json()).into_response()),
+        Err(_) => web_no_store(
+            (
+                StatusCode::BAD_REQUEST,
+                "registration failed; check invitation code and username",
+            )
+                .into_response(),
+        ),
+    }
+}
+
+async fn create_invitation(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    if !same_origin(&hub, &headers) {
+        return web_no_store(StatusCode::FORBIDDEN.into_response());
+    }
+    let Some(credential) = hub.authenticate_web(&headers) else {
+        return web_no_store(StatusCode::UNAUTHORIZED.into_response());
+    };
+    match super::invites::issue(
+        &hub.db.lock().expect("database lock"),
+        &credential.account_id,
+    ) {
+        Ok((code, invitation)) => {
+            let mut value = invitation;
+            value["code"] = json!(code);
+            web_no_store(Json(value).into_response())
+        }
+        Err(_) => web_no_store(StatusCode::TOO_MANY_REQUESTS.into_response()),
+    }
+}
+
+async fn list_invitations(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    let Some(credential) = hub.authenticate_web(&headers) else {
+        return web_no_store(StatusCode::UNAUTHORIZED.into_response());
+    };
+    match super::invites::list(
+        &hub.db.lock().expect("database lock"),
+        &credential.account_id,
+    ) {
+        Ok(invitations) => web_no_store(Json(json!({"invitations":invitations})).into_response()),
+        Err(_) => web_no_store(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+    }
+}
+
+async fn revoke_invitation(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !same_origin(&hub, &headers) {
+        return web_no_store(StatusCode::FORBIDDEN.into_response());
+    }
+    let Some(credential) = hub.authenticate_web(&headers) else {
+        return web_no_store(StatusCode::UNAUTHORIZED.into_response());
+    };
+    match super::invites::revoke(
+        &hub.db.lock().expect("database lock"),
+        &credential.account_id,
+        &id,
+    ) {
+        Ok(()) => web_no_store(Json(json!({"revoked":true})).into_response()),
+        Err(_) => web_no_store(StatusCode::CONFLICT.into_response()),
     }
 }

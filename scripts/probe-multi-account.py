@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -121,10 +122,40 @@ async def run(args):
         bob_cookie = (await login("bob", "bob private password"))[2]
         check("PasswordLoginBob", bool(bob_cookie))
         check("GenericUnknownLoginRejection", (await login("unknown", "unknown private password"))[0] == 401)
-        statuses = []
-        for _ in range(10):
-            statuses.append((await login("unknown", "unknown private password"))[0])
-        check("LoginRateLimited", 429 in statuses)
+        status, invitation, _ = await asyncio.to_thread(http, "/v1/invitations", {}, cookie=alice_cookie)
+        code = invitation["code"]
+        check("RegisteredUserGeneratesInvitation", status == 200 and len(code) == 64)
+        status, bob_invitations, _ = await asyncio.to_thread(http, "/v1/invitations", cookie=bob_cookie)
+        check("InvitationListScopedToOwner", status == 200 and bob_invitations["invitations"] == [])
+        statuses = await asyncio.gather(
+            asyncio.to_thread(http, "/v1/auth/register", {"invitation_code": code, "username": "charlie", "password": "charlie private password"}),
+            asyncio.to_thread(http, "/v1/auth/register", {"invitation_code": code, "username": "dana", "password": "dana private password"}),
+        )
+        check("ConcurrentInvitationRegistrationSingleWinner", sorted(status for status, _, _ in statuses) == [200, 400])
+        invited_cookies = []
+        for name in ("charlie", "dana"):
+            login_status, _, invited_cookie = await login(name, name + " private password")
+            invited_cookies.append(invited_cookie)
+        check("InvitedUserPasswordLogin", sum(cookie is not None for cookie in invited_cookies) == 1)
+        invited_cookie = next(cookie for cookie in invited_cookies if cookie)
+        check("InvitedUserIsNotAdministrator", (await asyncio.to_thread(http, "/v1/admin/accounts", cookie=invited_cookie))[0] == 403)
+        check("UsedInvitationCannotBeReused", (await asyncio.to_thread(http, "/v1/auth/register", {"invitation_code": code, "username": "erin", "password": "erin private password"}))[0] == 400)
+        database = sqlite3.connect(root / "hub.sqlite")
+        stored_digest = database.execute("SELECT code_sha256 FROM invites WHERE invite_id=?", [invitation["invite_id"]]).fetchone()[0]
+        check("InvitationCodeStoredOnlyAsHash", stored_digest != code and stored_digest == hashlib.sha256(code.encode()).hexdigest())
+        status, invitation_list, _ = await asyncio.to_thread(http, "/v1/invitations", cookie=alice_cookie)
+        check("UsedInvitationRecordsInvitee", any(row["status"] == "used" and row["used_by"] in ("charlie", "dana") for row in invitation_list["invitations"]))
+        status, revoked, _ = await asyncio.to_thread(http, "/v1/invitations", {}, cookie=alice_cookie)
+        check("OtherAccountCannotRevokeInvitation", (await asyncio.to_thread(http, "/v1/invitations/" + revoked["invite_id"] + "/revoke", {}, cookie=bob_cookie))[0] == 409)
+        check("RevokeOwnInvitation", (await asyncio.to_thread(http, "/v1/invitations/" + revoked["invite_id"] + "/revoke", {}, cookie=alice_cookie))[0] == 200)
+        revoked_status = (await asyncio.to_thread(http, "/v1/auth/register", {"invitation_code": revoked["code"], "username": "erin", "password": "erin private password"}))[0]
+        print("Revoked registration HTTP", revoked_status, flush=True)
+        check("RevokedInvitationCannotRegister", revoked_status == 400)
+        status, expired, _ = await asyncio.to_thread(http, "/v1/invitations", {}, cookie=alice_cookie)
+        database.execute("UPDATE invites SET expires_at=0 WHERE invite_id=?", [expired["invite_id"]])
+        database.commit()
+        database.close()
+        check("ExpiredInvitationCannotRegister", (await asyncio.to_thread(http, "/v1/auth/register", {"invitation_code": expired["code"], "username": "erin", "password": "erin private password"}))[0] == 400)
 
         enrollment_node = secrets.token_hex(32)
         claim = secrets.token_hex(32)
@@ -235,6 +266,10 @@ async def run(args):
                 check("DisabledAccountExistingClientClosed", closed)
                 status, enabled, _ = await asyncio.to_thread(http, "/v1/admin/accounts/" + accounts["alice"]["account_id"] + "/disabled", {"disabled": False}, cookie=owner_cookie)
                 check("ReenableAlice", status == 200 and not enabled["disabled"] and (await asyncio.to_thread(http, "/v1/node/check", token=node_tokens["alice"]))[0] == 200)
+                statuses = []
+                for _ in range(10):
+                    statuses.append((await login("unknown", "unknown private password"))[0])
+                check("LoginRateLimited", 429 in statuses)
                 result["passed"] = all(result["checks"].values())
         except Exception as error:
             result["error"] = repr(error)

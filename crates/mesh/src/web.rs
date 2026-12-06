@@ -44,6 +44,24 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(|| async { asset("text/html; charset=utf-8", include_str!("web/login.html")) }),
         )
         .route(
+            "/register",
+            get(|| async {
+                asset(
+                    "text/html; charset=utf-8",
+                    include_str!("web/register.html"),
+                )
+            }),
+        )
+        .route(
+            "/register.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("web/register.js"),
+                )
+            }),
+        )
+        .route(
             "/login.css",
             get(|| async { asset("text/css; charset=utf-8", include_str!("web/login.css")) }),
         )
@@ -133,6 +151,8 @@ mod tests {
             ("/login", "text/html"),
             ("/login.css", "text/css"),
             ("/login.js", "text/javascript"),
+            ("/register", "text/html"),
+            ("/register.js", "text/javascript"),
             ("/vendor/pico-1.5.13.min.css", "text/css"),
         ] {
             let response = client

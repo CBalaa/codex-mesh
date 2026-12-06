@@ -200,5 +200,24 @@ claim, recovery and no-automatic-join rules are unchanged.
 
 The separate `/login` page adapts Pico's official v1-sign-in template using a fixed,
 locally embedded CSS file and no frontend runtime. The dashboard and activation
-pages retain their existing structure. Public registration, social login, email
-recovery and cross-account administration views are intentionally absent.
+pages retain their existing structure. Unrestricted public registration, social
+login, email recovery and cross-account administration views are intentionally
+absent. Registration is instead possible with a one-time invitation issued by any
+enabled account.
+
+
+## Invitation-only registration
+
+Every enabled account can issue one-time invitations without gaining user-admin
+privileges. An invitation is a random 64-hex code shown once; SQLite stores only
+its digest, inviter, timestamps, revocation and invitee. At most eight active
+invites per account and 256 globally are kept. Codes expire after 24 hours and can
+be revoked only by their inviter.
+
+Registration hashes the proposed password, then performs an immediate transaction
+that revalidates the invitation, creates a non-admin account and marks the code
+used. Duplicate or concurrent redemption cannot create multiple accounts, and a
+username failure does not consume the code. The manually initialized `owner`
+remains the bootstrap account; invitation registration cannot assign admin roles.
+The `/register` page reuses the same local Pico template and never stores the code
+in browser storage.

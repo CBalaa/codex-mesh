@@ -50,7 +50,7 @@ ssh -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:19010:127.0.0.1:9010 your-hub-host
 ```
 
-0.6.0 候选版本的 `/login` 使用 Pico 官方登录模板。管理员可继续使用现有管理 Token，也可使用账户密码；登录后创建/禁用/启用用户和重置密码。每个账户只能查看自己的节点与 Agent。会话仍为 7 天 HttpOnly Cookie。节点按所属关系包含各自 Agent，可展开查看或删除。删除 Agent 需要其 Node 在线，只改变 Mesh 成员状态；删除 Node 会删除该 Node 的服务端授权条目、断开连接并清理 Hub 元数据。原生 Codex 会话与历史始终保留。
+0.6.0 候选版本的 `/login` 使用 Pico 官方登录模板。管理员可继续使用现有管理 Token，也可使用账户密码；登录后创建/禁用/启用用户和重置密码。每个账户只能查看自己的节点与 Agent。任何已登录用户都能生成一次性邀请码，受邀人通过 `/register` 创建普通账户；第一个 `owner` 仍由服务器操作者手工初始化。会话仍为 7 天 HttpOnly Cookie。节点按所属关系包含各自 Agent，可展开查看或删除。删除 Agent 需要其 Node 在线，只改变 Mesh 成员状态；删除 Node 会删除该 Node 的服务端授权条目、断开连接并清理 Hub 元数据。原生 Codex 会话与历史始终保留。
 
 跨机器测试部署细节见 [DEPLOYMENT.md](DEPLOYMENT.md)。其中的脚本面向已授权
 测试机群；它不等同于任意主机的普通 Codex 安装器。当前域名的公网 TLS 由操作者配置；本次浏览器授权仅在隔离 Hub 上实测。

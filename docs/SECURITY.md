@@ -257,5 +257,21 @@ relationships roll back the schema/data migration.
 The login page uses a vendored, fixed-version Pico CSS template with no external
 assets or analytics. Passwords and Tokens are cleared from form fields and are
 never persisted to browser storage. Cookies remain HttpOnly and SameSite=Strict;
-HTTPS uses Secure. There is no JWT, public registration, email/social flow or
-cross-account administration API.
+HTTPS uses Secure. There is no JWT, unrestricted public registration, email/social
+flow or cross-account administration API. Invitation-only registration is
+available as described below.
+
+
+## Invitation registration boundary
+
+Invitation codes are bearer secrets until first use, so only SHA-256 digests are
+stored. Plaintext is returned once to an authenticated inviter; subsequent lists
+show only status, expiry and invitee name. Each account sees and revokes only its
+own invitations. Codes are single-use, expire after 24 hours and have per-account
+and global active limits.
+
+Registration is rate-limited and same-origin checked. The immediate transaction
+serializes redemption, account creation and code consumption, preventing concurrent
+reuse. A failed username/account insert rolls back redemption. Invited users are
+always non-admin and enter their own new tenant; there is no invitation path to
+`owner`, another existing account or administrator privileges.

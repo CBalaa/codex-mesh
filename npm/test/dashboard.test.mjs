@@ -11,7 +11,7 @@ function fixture({count = 2} = {}) {
   const state = {
     cookie: true, calls: [], deletions: [], redirect: '',
     account: {account_id: 'legacy', username: 'owner', is_admin: false, disabled: false},
-    accounts: [],
+    accounts: [], invitations: [],
     nodes: [{node_id: 'node-1', node_name: 'host', hostname: 'machine', connection_status: 'online', last_seen_at: 1}],
     agents: Array.from({length: count}, (_, i) => ({
       session_id: 'thread-' + i, name: i === 0 ? '<img src=x onerror=alert(1)>' : 'agent-' + i,
@@ -27,6 +27,10 @@ function fixture({count = 2} = {}) {
       }
       if (options.method === 'DELETE') { state.cookie = false; return response(200, {authenticated: false}); }
       return response(state.cookie ? 200 : 401, {authenticated: state.cookie, account: state.account});
+    }
+    if (url === '/v1/invitations') {
+      if (options.method === 'POST') return response(200, {code: 'a'.repeat(64), invite_id: 'invite-1', status: 'active'});
+      return response(200, {invitations: state.invitations});
     }
     assert.equal(url, '/v1/rpc');
     if (!state.cookie) return response(401);

@@ -2,7 +2,7 @@
 (() => {
   const byId = id => document.getElementById(id);
   const methods = ['mesh.list_agents', 'mesh.list_nodes', 'mesh.delete_agent', 'mesh.delete_node'];
-  let agents = [], nodes = [], busy = false, connected = false, epoch = 0, account = null, accountBusy = false;
+  let agents = [], nodes = [], busy = false, connected = false, epoch = 0, account = null, accountBusy = false, inviteBusy = false;
   const collapsed = new Set();
   const status = text => { byId('status').textContent = text; };
   const text = value => typeof value === 'string' && value ? value : '—';
@@ -143,7 +143,8 @@
   }
   function clearView() {
     agents = []; nodes = []; byId('search').value = ''; byId('new-password').value = ''; byId('current-password').value = '';
-    byId('node-list').replaceChildren(); byId('account-list').replaceChildren();
+    byId('node-list').replaceChildren(); byId('account-list').replaceChildren(); byId('invitation-list').replaceChildren();
+    byId('new-invite-code').textContent = ''; byId('invite-result').hidden = true;
     byId('agent-count').textContent = '0'; byId('node-count').textContent = '0'; byId('online-count').textContent = '0';
     byId('dashboard').hidden = true; byId('admin-panel').hidden = true;
     byId('account-name').textContent = ''; byId('current-account').textContent = ''; byId('connection').textContent = '未连接';
@@ -254,6 +255,65 @@
   setInterval(() => { if (byId('auto-refresh').checked && !document.hidden) void refresh(); }, 10000);
   window.addEventListener('pagehide', () => {
     byId('new-password').value = ''; byId('current-password').value = ''; byId('create-password').value = '';
+    byId('new-invite-code').textContent = '';
+  });
+  function renderInvitations(rows) {
+    const list = byId('invitation-list'); list.replaceChildren();
+    if (!rows.length) {
+      const row = document.createElement('tr'), empty = cell(row, '暂无邀请码');
+      empty.colSpan = 4; list.append(row); return;
+    }
+    const labels = {active: '有效', used: '已使用', revoked: '已撤销', expired: '已过期'};
+    for (const item of rows) {
+      const tr = document.createElement('tr');
+      cell(tr, labels[item.status] || item.status);
+      cell(tr, Number.isFinite(item.expires_at) ? new Date(item.expires_at * 1000).toLocaleString() : '—');
+      cell(tr, item.used_by || '—');
+      const actions = document.createElement('td');
+      if (item.status === 'active') {
+        const revoke = element('button', 'danger', '撤销'); revoke.type = 'button';
+        revoke.addEventListener('click', () => {
+          if (inviteBusy || !window.confirm('确认撤销这个邀请码？')) return;
+          inviteBusy = true;
+          void accountRequest('/v1/invitations/' + encodeURIComponent(item.invite_id) + '/revoke', 'POST', {})
+            .then(async () => { inviteBusy = false; await loadInvitations(); })
+            .catch(accountError).finally(() => { inviteBusy = false; });
+        });
+        actions.append(revoke);
+      }
+      tr.append(actions); list.append(tr);
+    }
+  }
+  async function loadInvitations() {
+    if (inviteBusy) return;
+    inviteBusy = true;
+    try {
+      const data = await accountRequest('/v1/invitations');
+      if (!Array.isArray(data.invitations)) throw new Error('Hub 返回了无效的邀请列表。');
+      renderInvitations(data.invitations);
+    } catch (error) { accountError(error); }
+    finally { inviteBusy = false; }
+  }
+  byId('generate-invite').addEventListener('click', () => {
+    if (inviteBusy) return;
+    inviteBusy = true;
+    void accountRequest('/v1/invitations', 'POST', {})
+      .then(async data => {
+        byId('new-invite-code').textContent = data.code || ''; byId('invite-result').hidden = false;
+        status('邀请码已生成，仅显示一次，有效期 24 小时。');
+        inviteBusy = false; await loadInvitations();
+      }).catch(accountError).finally(() => { inviteBusy = false; });
+  });
+  byId('copy-invite').addEventListener('click', () => {
+    const code = byId('new-invite-code').textContent;
+    if (!code) return;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(code).then(() => status('邀请码已复制。')).catch(() => status('复制失败，请手动选择邀请码。'));
+    } else {
+      const range = document.createRange(); range.selectNodeContents(byId('new-invite-code'));
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      status('邀请码已选中，请手动复制。');
+    }
   });
   async function initialize() {
     status('正在恢复登录会话……');
@@ -265,7 +325,10 @@
       account = data.account; epoch++; connected = true;
       byId('account-name').textContent = account.username; byId('current-account').textContent = '当前用户：' + account.username;
       byId('admin-panel').hidden = !account.is_admin;
-      if (await refresh(true) && account.is_admin) await loadAccounts();
+      if (await refresh(true)) {
+        if (account.is_admin) await loadAccounts();
+        await loadInvitations();
+      }
     } catch (error) {
       if (!connected) status(error.message || '无法连接 Hub，请重试。');
     }

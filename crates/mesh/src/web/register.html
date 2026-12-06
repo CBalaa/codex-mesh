@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>邀请注册 · Codex Mesh</title>
+  <link rel="stylesheet" href="/vendor/pico-1.5.13.min.css">
+  <link rel="stylesheet" href="/login.css">
+  <script src="/register.js" defer></script>
+</head>
+<body>
+  <main class="container">
+    <article class="login-card">
+      <hgroup><h1>注册 Codex Mesh</h1><p>使用有效邀请码创建你的独立账户。</p></hgroup>
+      <form id="register-form">
+        <label for="invitation-code">邀请码</label>
+        <input id="invitation-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required minlength="64" maxlength="64" pattern="[0-9a-f]{64}" autofocus>
+        <label for="username">用户名</label>
+        <input id="username" name="login" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="64" pattern="[A-Za-z0-9._-]{3,64}">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256">
+        <button id="register" type="submit">注册账户</button>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p class="register-link">已有账户？<a href="/login">返回登录</a></p>
+    </article>
+    <noscript>邀请注册需要 JavaScript。所有注册请求仅发送到当前 Hub。</noscript>
+  </main>
+</body>
+</html>

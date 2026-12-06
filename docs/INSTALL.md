@@ -25,8 +25,10 @@ Open `/login` on the Hub. The existing `web-manager` Token signs into the compat
 `owner` account; ordinary users use the username/password created by an
 administrator. The administrator can create accounts, disable/enable them and
 reset passwords, but cannot browse another account's Mesh. Users can change their
-own password. There is no public registration, social/email flow or account
-self-deletion.
+own password. The first `owner` is initialized manually. Any registered user can
+issue one-time 24-hour invitations, and invitees register at `/register`; this is
+not unrestricted public registration. Invitation registration always creates a
+non-admin account. There is no social/email flow or account self-deletion.
 
 Every account sees only its own Nodes/Agents and can approve its own setup links.
 Passwords use Argon2id; web sessions remain opaque seven-day HttpOnly cookies.

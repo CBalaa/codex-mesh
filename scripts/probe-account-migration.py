@@ -161,7 +161,8 @@ async def run(args):
             check("CreateRequestPreserved", database.execute("SELECT count(*) FROM create_requests WHERE request_id='legacy-create'").fetchone()[0] == 1)
             check("EnrollmentCompleted", database.execute("SELECT status FROM enrollments").fetchone()[0] == "completed")
             check("ForeignKeysValid", not database.execute("PRAGMA foreign_key_check").fetchall())
-            check("SchemaVersion", database.execute("PRAGMA user_version").fetchone()[0] == 1)
+            check("SchemaVersion", database.execute("PRAGMA user_version").fetchone()[0] == 2)
+            check("InvitesTableReady", database.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='invites'").fetchone()[0] == 1)
             database.close()
             result["passed"] = all(result["checks"].values())
         except Exception as error:

@@ -66,6 +66,11 @@ try {
   page.once('dialog',dialog=>dialog.accept());await alice.getByRole('button',{name:'启用',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#account-list').textContent.includes('正常'));
   result.checks.adminEnablesUser=true;
+  await page.locator('#invitations-panel summary').click();await page.locator('#generate-invite').click();
+  await page.waitForFunction(()=>document.querySelector('#new-invite-code').textContent.length===64);
+  const invitationCode=await page.locator('#new-invite-code').textContent();
+  result.checks.adminGeneratesInvitation=/^[0-9a-f]{64}$/.test(invitationCode);
+  result.checks.inviteCodeNotInUrl=outgoing.every(request=>!request.url.includes(invitationCode));
   await page.setViewportSize({width:390,height:844});
   result.checks.mobileLayout=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
   await page.setViewportSize({width:1280,height:900});
@@ -78,6 +83,15 @@ try {
   result.checks.nodeDeletedFromHub=await page.locator('.node-group').count()===0&&await page.locator('#nodes-empty').isVisible();
   await page.locator('#disconnect').click();await page.locator('#login-form').waitFor({state:'visible'});
   result.checks.logoutClearsSession=(await context.cookies()).every(cookie=>cookie.name!=='codex_mesh_session');
+  await page.goto(origin.href+'register');
+  if(process.env.CODEX_MESH_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.CODEX_MESH_SCREENSHOT_DIR,'060-register.png'),fullPage:true});
+  result.checks.registrationUsesOfficialTemplate=await page.locator('main.container article.login-card').count()===1;
+  await page.locator('#invitation-code').fill(invitationCode);await page.locator('#username').fill('charlie');await page.locator('#password').fill('charlie private password');
+  await page.locator('#register').click();await page.locator('#login-form').waitFor({state:'visible'});
+  await page.locator('#username').fill('charlie');await page.locator('#password').fill('charlie private password');await page.locator('#login').click();
+  await page.locator('#dashboard').waitFor({state:'visible'});
+  result.checks.invitedUserHasSeparateMesh=await page.locator('#node-count').textContent()==='0'&&await page.locator('#admin-panel').isHidden();
+  await page.locator('#disconnect').click();await page.locator('#login-form').waitFor({state:'visible'});
   await page.locator('#username').fill('alice');await page.locator('#password').fill('alice changed password');await page.locator('#login').click();
   await page.locator('#dashboard').waitFor({state:'visible'});
   result.checks.userHasSeparateEmptyMesh=await page.locator('#node-count').textContent()==='0'&&await page.locator('#admin-panel').isHidden();

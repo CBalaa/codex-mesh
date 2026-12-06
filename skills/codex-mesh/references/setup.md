@@ -13,6 +13,8 @@ returns to the activation link, verifies the code and approves. This binds the n
 Node credential to that account. Scripts can instead use an explicitly provided
 per-node token file. Never ask
 for a management Token through model tools or store it in a project.
+If you do not have an account, ask a registered user for a one-time invitation
+code and register at `/register`; the first `owner` is initialized manually.
 Machine authorization does not enroll this Codex session. If an existing saved
 Node Token receives HTTP 401, interactive setup asks before browser reauthorization;
 declining preserves it. Explicit/non-interactive credential failures never prompt.

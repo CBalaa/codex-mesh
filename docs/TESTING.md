@@ -447,8 +447,10 @@ This creates only a temporary Hub and synthetic transport Nodes. It covers real
 password/Token login, account administration, identical Node/Thread/message IDs,
 cross-account RPC/native/delete rejection, Agent/native event filtering,
 independent native controller leases, enrollment ownership, login rate limits,
-and account disable/enable connection fencing. It uses no Codex daemon, model or
-native history.
+and account disable/enable connection fencing. Invitation checks include
+concurrent redemption with one winner, hash-only storage, used-code rejection,
+inviter-scoped lists/revocation, expired/revoked-code rejection and invited-user
+password login. It uses no Codex daemon, model or native history.
 
 For migration, download and checksum the published 0.5.1 GitHub asset, then use it
 to create a real old database before opening it with the new binary:
