@@ -1,11 +1,14 @@
 # Progress
 
-Release preparation, 2026-12-06: the user authorized npm publication and selected
-**0.7.1**. Setup no longer asks for or validates manual project directories.
+Release status, 2026-12-06: the user-selected npm **0.7.1** is published and
+independently verified; `latest` points to 0.7.1. Public download/integrity and
+fresh global/npx installation checks pass **15/15**. Setup no longer asks for
+or validates manual project directories.
 Remote project access derives from explicitly joined native session working
 directories; sandbox/approval and enrolled-session upgrade guards remain.
 The existing published npm 0.7.0 lacks this change; no Hub upgrade is required.
-Actual 0.7.1 publication remains pending the checks recorded below.
+The exact tested tarball is publicly available; see the latest entry below for
+publication and verification evidence.
 
 Production deployment verified, 2026-12-06: the operator upgraded the existing
 ld Hub from 0.6.0 to **0.7.0**. Independent SSH checks confirm loopback and
@@ -1334,12 +1337,33 @@ public/latest npm publish dry-run passes. The exact tarball passes **72/72**
 real isolated systemd/process Node, Chromium and model checks against the
 original published Hub 0.7.0 executable, not a rebuilt Hub. The checks retain
 the old Hub version throughout, exercise actual MCP wake/reply and scoped
-read/create/revocation, and clean up with no warnings. Actual registry
-publication remains pending; no production service has changed.
+read/create/revocation, and clean up with no warnings. Registry publication and
+fresh installation verification subsequently completed; no production service
+has changed.
 
-Publication now requires npm's browser authentication for the write operation.
+Publication required npm's browser authentication for the write operation.
 The first attempt stopped when the headless host could not run `xdg-open`;
-the retry uses `--browser=false` and waits for the operator at npm's official
+the retry used `--browser=false` and waited for the operator at npm's official
 authentication page. The link was provided privately in the conversation and
-is not recorded in Git. Registry download/global/npx verification must run after
-the authenticated publish completes; no publication success is claimed yet.
+is not recorded in Git. Browser authentication subsequently completed and npm
+exited successfully with `+ @balababa/codex-mesh@0.7.1`, reporting that the package
+is being processed. The first public version lookup returned 404; later public
+availability and registry download/global/npx checks passed as recorded below.
+
+## 2026-12-06 — npm 0.7.1 published and independently verified
+
+Browser authentication completed and npm accepted the exact tested archive.
+After registry processing, public metadata shows **0.7.1**, with `latest` set to
+**0.7.1**. A fresh cache downloads the exact tarball; SHA-1, SHA-512 integrity,
+archive/binary SHA-256 and Skill/manifest versions match the candidate. Fresh
+isolated global installation and npx both run `codex-mesh 0.7.1`, show the new
+project-scope help and use the verified packaged binary. All **15/15** registry
+checks pass; temporary verification installations/caches are removed.
+
+Evidence is retained under ignored `.mesh/release-071/`, including
+`publish-accepted.json`, `registry-publication-poll.json`,
+`registry-verification.json` and the **72/72** real-model compatibility result
+against the unchanged original Hub 0.7.0. Users update npm, leave joined sessions
+before changed setup, then rerun setup/doctor and explicitly rejoin. The ld Hub
+requires no update or restart. No GitHub Release, Git push or daily service
+upgrade was performed by this npm publication.

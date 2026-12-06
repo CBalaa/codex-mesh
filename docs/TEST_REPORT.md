@@ -2066,11 +2066,52 @@ This new evidence remains a local test with two isolated Nodes, not a production
 or physical multi-machine rollout. Migration/restart and archive/unarchive scope
 gaps from the preceding source snapshot still apply. No daily Codex/Mesh Node,
 ld Hub, authentication state or private native history is changed by this test.
-Actual npm publication and fresh registry verification are separate next steps.
+Actual npm publication and fresh registry verification are recorded separately
+below.
 
 The actual publish was initiated from this verified tarball. npm requested web
 authentication for publication despite the existing account's read-write package
 permission. Automatic browser opening failed on the headless host; the retry
-with `--browser=false --progress=false` prints the official authentication link
-and waits for human authentication. That link is not committed. No publication
-or registry verification result is claimed before that operation completes.
+with `--browser=false --progress=false` printed the official authentication link
+and waited for human authentication. That link is not committed.
+
+Browser authentication then completed and the publish command exited **0**,
+printing `+ @balababa/codex-mesh@0.7.1` and npm's processing notice. The first
+public registry lookup returned HTTP 404 while processing; this was not claimed
+as public availability. Public registry integrity/download and fresh global/npx
+installation verification subsequently completed as recorded below.
+
+## Publication verification — npm 0.7.1 (2026-12-06)
+
+The authenticated npm publish exited **0**. Public metadata first returned 404
+while npm processed the archive, then confirmed **0.7.1**, with the public
+`latest` tag pointing to **0.7.1**. The successful visibility poll was recorded
+at **12:41:00 UTC**. No version was republished or replaced during processing.
+
+| Registry / consumer check | Measured result |
+| --- | --- |
+| Public version metadata and `latest` | **0.7.1 / 0.7.1** |
+| Registry SHA-1 and SHA-512 integrity | Both match the exact tested archive |
+| Public tarball download | **6,003,921 bytes**, exact candidate SHA-256 match |
+| Downloaded binary, manifest and Skill | Binary SHA-256 matches; versions 0.7.1 / protocol 1 |
+| Fresh isolated global npm install | Reports `codex-mesh 0.7.1`; verified binary; new directory-free setup help |
+| Fresh isolated registry npx | Reports `codex-mesh 0.7.1`; verified cached binary; new setup help |
+| Registry verification suite | **15/15 passed** |
+
+Archive SHA-256:
+`8500350e5ac3c73723e476323f9840c179aa9bd1db9041b49d9e2624d15b0acc`.
+Binary SHA-256:
+`cf43cf595ce0576927fd17b7fce636b288ba6023c812bcac200ffd8c250eee8d`.
+Registry SHA-512 integrity:
+`sha512-zPkJ9vZJ+5AAxQJC36kH/ITyj/p5WVGweVy0+0eyv4t0LxiyLlqxPeKSnMS3R3c4ekwUFSJ66IVt9KtA9Wgr1Q==`.
+
+Private evidence: `.mesh/release-071/publish-accepted.json`,
+`registry-publication-poll.json`, `registry-visible.json`,
+`registry-direct-download.json`, and `registry-verification.json`.
+Registry verification uses its own temporary npm cache/global prefix, checks the
+public tarball against the candidate, then removes those temporary installations.
+The daily CLI/Mesh Node, ordinary daemon and production Hub are unchanged.
+No new GitHub Release or Git push was performed. The prepublication **67 passed,
+1 ignored** Rust tests, **28 passed** npm tests and **72/72** real native/browser
+checks against original Hub 0.7.0 remain the exact release validation; publication
+does not imply additional platform or physical multi-machine coverage.
