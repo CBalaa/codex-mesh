@@ -1,6 +1,6 @@
 # npm installation and ordinary Codex setup
 
-Source release version: **0.5.1** (npm, Rust binary and Skill metadata).
+Published npm release: **0.5.1**. Current source candidate: **0.6.0**.
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
@@ -9,6 +9,43 @@ Version 0.5.1 is published to npm and the matching Linux x86_64 GNU Hub binary
 is attached to GitHub Release v0.5.1 (verified on 2026-12-06). Upgrade the Hub
 deliberately before connecting 0.5.1 nodes.
 The unrelated unscoped `codex-mesh` package is not this implementation.
+
+## 0.6.0 multi-account candidate (not published)
+
+The registry commands below install the stable 0.5.1 release, not the candidate.
+Build a candidate only from this source tree:
+
+```sh
+cargo build --release --locked
+npm run pack:release
+npm install -g artifacts/npm/balababa-codex-mesh-0.6.0.tgz
+```
+
+Open `/login` on the Hub. The existing `web-manager` Token signs into the compatible
+`owner` account; ordinary users use the username/password created by an
+administrator. The administrator can create accounts, disable/enable them and
+reset passwords, but cannot browse another account's Mesh. Users can change their
+own password. There is no public registration, social/email flow or account
+self-deletion.
+
+Every account sees only its own Nodes/Agents and can approve its own setup links.
+Passwords use Argon2id; web sessions remain opaque seven-day HttpOnly cookies.
+Disabling an account also closes its existing Mesh connections. Per-account limits
+are 32 Nodes, 16 web sessions, 32 pending enrollments and 32 WebSockets, with at
+most 64 accounts; existing global and per-object limits remain.
+
+On first candidate startup, a transactional migration preserves all existing
+records and credentials under `owner`. Existing Tokens remain valid. New client or
+Node Tokens for another account can be issued only by the Hub operator:
+
+```sh
+codex-mesh credentials issue --credentials /private/mesh-hub/credentials.json \
+  --token-file /private/account-node.token --name account-node --role node \
+  --account-id <account-uuid-from-user-management>
+```
+
+Do not publish or deploy the candidate implicitly; real release and production
+upgrade remain separate operator actions.
 
 ## Supported runtime
 

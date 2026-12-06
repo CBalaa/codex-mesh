@@ -9,7 +9,9 @@ const response = (status, value = {}) => ({ok: status >= 200 && status < 300, st
 
 function fixture({count = 2} = {}) {
   const state = {
-    cookie: false, calls: [], deletions: [],
+    cookie: true, calls: [], deletions: [], redirect: '',
+    account: {account_id: 'legacy', username: 'owner', is_admin: false, disabled: false},
+    accounts: [],
     nodes: [{node_id: 'node-1', node_name: 'host', hostname: 'machine', connection_status: 'online', last_seen_at: 1}],
     agents: Array.from({length: count}, (_, i) => ({
       session_id: 'thread-' + i, name: i === 0 ? '<img src=x onerror=alert(1)>' : 'agent-' + i,
@@ -24,7 +26,7 @@ function fixture({count = 2} = {}) {
         state.cookie = true; return response(200, {authenticated: true});
       }
       if (options.method === 'DELETE') { state.cookie = false; return response(200, {authenticated: false}); }
-      return response(state.cookie ? 200 : 401, {authenticated: state.cookie});
+      return response(state.cookie ? 200 : 401, {authenticated: state.cookie, account: state.account});
     }
     assert.equal(url, '/v1/rpc');
     if (!state.cookie) return response(401);
@@ -61,7 +63,8 @@ function page(state) {
   get('dashboard').hidden = true;
   const context = vm.createContext({
     document: {getElementById: get, createElement: tag => { const item = new Element(tag); created.push(item); return item; }, hidden: false},
-    window: {confirm: () => true}, location: {host: 'mesh.example.test'}, AbortSignal,
+    window: {confirm: () => true, addEventListener() {}},
+    location: {host: 'mesh.example.test', pathname: '/', replace: url => { state.redirect = url; }}, AbortSignal,
     setInterval: callback => { context.timer = callback; }, fetch: state.fetch
   });
   const current = () => {
@@ -73,16 +76,15 @@ function page(state) {
   return {
     state, context, get, rows, buttons,
     async start() { vm.runInContext(script, context); await flush(); },
-    async login() { get('token').value = 'a'.repeat(40); get('login-form').listeners.submit({preventDefault() {}}); await flush(); }
+    async login() { await flush(); }
   };
 }
 
 test('dashboard uses an HttpOnly session flow, restores on reload, paginates and groups agents', async () => {
   const state = fixture({count: 501}), first = page(state);
   await first.start();
-  assert.equal(first.get('dashboard').hidden, true);
+  assert.equal(first.get('dashboard').hidden, false);
   await first.login();
-  assert.equal(first.get('token').value, '');
   assert.equal(first.get('status').textContent, '');
   assert.equal(first.get('agent-count').textContent, '501');
   assert.equal(first.rows().length, 501);
@@ -98,8 +100,7 @@ test('dashboard uses an HttpOnly session flow, restores on reload, paginates and
 
   const second = page(state); await second.start();
   assert.equal(second.get('dashboard').hidden, false);
-  assert.equal(second.get('login-panel').hidden, true);
-  assert.equal(second.get('token').value, '');
+  assert.equal(second.get('account-name').textContent, 'owner');
   assert.equal(state.calls.some(call => call.method === 'web.login'), false);
   second.get('disconnect').listeners.click(); await flush();
   assert.equal(state.cookie, false);
@@ -124,4 +125,14 @@ test('agent and node buttons issue authenticated deletion RPCs and rerender cont
   assert.equal(state.deletions[1].params.node_id, 'node-1');
   assert.equal(current.get('node-count').textContent, '0');
   assert.equal(current.get('node-list').children.length, 0);
+});
+
+
+test('unauthenticated dashboard leaves Mesh data hidden and returns to login', async () => {
+  const state = fixture(); state.cookie = false;
+  const current = page(state); await current.start();
+  assert.equal(current.get('dashboard').hidden, true);
+  assert.equal(state.redirect, '/login');
+  assert.equal(current.get('node-list').children.length, 0);
+  assert.equal(state.calls.length, 0);
 });

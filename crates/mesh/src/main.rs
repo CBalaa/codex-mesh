@@ -1,3 +1,4 @@
+mod accounts;
 mod appserver;
 mod artifacts;
 #[allow(

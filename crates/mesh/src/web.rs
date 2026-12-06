@@ -28,8 +28,43 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
     response
 }
 
+fn cached_asset(content_type: &'static str, body: &'static str) -> Response {
+    let mut response = asset(content_type, body);
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    response
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
+        .route(
+            "/login",
+            get(|| async { asset("text/html; charset=utf-8", include_str!("web/login.html")) }),
+        )
+        .route(
+            "/login.css",
+            get(|| async { asset("text/css; charset=utf-8", include_str!("web/login.css")) }),
+        )
+        .route(
+            "/login.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("web/login.js"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/pico-1.5.13.min.css",
+            get(|| async {
+                cached_asset(
+                    "text/css; charset=utf-8",
+                    include_str!("web/vendor/pico-1.5.13.min.css"),
+                )
+            }),
+        )
         .route(
             "/",
             get(|| async { asset("text/html; charset=utf-8", include_str!("web/index.html")) }),
@@ -95,6 +130,10 @@ mod tests {
             ("/activate/example-request", "text/html"),
             ("/enrollment.css", "text/css"),
             ("/enrollment.js", "text/javascript"),
+            ("/login", "text/html"),
+            ("/login.css", "text/css"),
+            ("/login.js", "text/javascript"),
+            ("/vendor/pico-1.5.13.min.css", "text/css"),
         ] {
             let response = client
                 .get(format!("http://{address}{path}"))
@@ -108,7 +147,14 @@ mod tests {
                     .unwrap()
                     .starts_with(content_type)
             );
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                if path.starts_with("/vendor/") {
+                    "public, max-age=31536000, immutable"
+                } else {
+                    "no-store"
+                }
+            );
             assert_eq!(response.headers()[header::CONTENT_SECURITY_POLICY], CSP);
             assert_eq!(response.headers()[header::X_FRAME_OPTIONS], "DENY");
             assert!(!response.headers().contains_key(header::SET_COOKIE));

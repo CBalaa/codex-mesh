@@ -2,7 +2,7 @@
 name: codex-mesh
 description: Connect ordinary Codex to Codex Mesh (集群/机器/Agent 通信). Use when the user wants to join or leave Mesh, discover enrolled agents or machines, send a peer message, or read Mesh replies. Mesh MCP supplies the actions; this skill explains the workflow.
 metadata:
-  version: "0.5.1"
+  version: "0.6.0"
 ---
 
 # Codex Mesh

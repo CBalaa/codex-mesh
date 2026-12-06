@@ -1,8 +1,9 @@
 # Progress
 
-Current scope, 2026-12-06: the 0.5.1 npm/GitHub patch release is published with
-explicit interactive reauthorization when a saved Node Token receives HTTP 401.
-The standalone `codex-mesh tui` launcher remains
+Current scope, 2026-12-06: the locally verified 0.6.0 candidate adds isolated
+multi-account login, account management and a Pico official-template login page.
+The published npm/GitHub baseline remains 0.5.1, whose saved-Token HTTP 401
+reauthorization is already released. The standalone `codex-mesh tui` launcher remains
 removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
 routing infrastructure are retained. Earlier dated entries are historical
 evidence, not new acceptance results for this release candidate.
@@ -917,3 +918,45 @@ returned `codex-mesh 0.5.1`. An independent `/tmp` working directory with a fres
 cache returned 0.5.1 through `npm exec`; a repository-subdirectory attempt picked
 the ambient 0.1.0 command and was rejected as registry evidence. No production
 Hub, remote Node, daily Codex installation or Docker registry was changed.
+
+
+## 2026-12-06 — 0.6.0 multi-account candidate verified
+
+Implemented a single-Hub/single-SQLite multi-account architecture. Accounts use
+UUIDs, normalized usernames, Argon2id password hashes, bounded blocking password
+work, rate-limited login and account/version-bound opaque web sessions. Existing
+credentials and records migrate transactionally to `legacy`/`owner`. Composite
+Node/Thread/message/create keys, account-scoped routing, native leases, response
+correlation and filtered events prevent cross-account access. Administrators manage
+accounts without a cross-account Mesh view; disabling closes existing connections.
+No public registration, social/email flow, account deletion or JWT was added.
+
+The separate `/login` page adapts Pico's official v1-sign-in template with pinned
+Pico CSS 1.5.13 (72,305 bytes, SHA-256
+`b0e7671adf208f5b56ed041adde521d3ba980ee1bcdacea0202169284be7024a`). No React,
+Sass, CDN, external font/image, analytics or production frontend dependency exists.
+Dashboard hierarchy and deletion behavior remain. Account create/disable/enable/
+reset, self password change and activation return are implemented. Account-bound
+client/Node Tokens are available through `credentials issue --account-id`.
+
+Measured on the final candidate: formatter and warning-denied locked Clippy passed;
+**57 Rust passed / 1 conditional ignored**, **23 npm tests**, real two-account
+WebSocket **39/39**, authorization HTTP **21/21**, Chromium orchestration **11/11**
+plus browser **25/25**, real 0.5.1 migration **22/22**, and final npm global/npx,
+systemd/process, browser and genuine model workflow **58/58**. Both Compose modes
+validated. Local Docker image `codex-mesh-hub:0.6.0` built and fresh initialization
+plus an actual 0.5.1 container-volume upgrade preserved manager/Node credentials
+and Node records. Image ID is
+`sha256:99103dd32cf70a8c3949d30f4fde5f02049c88509017eac29731f0d70ddb3d2a`.
+Login and dashboard desktop screenshots were visually inspected; visual rerun also
+passed all checks.
+
+Release executable SHA-256:
+`46bd62b00b292040e75aee0529882bbea5900fd57e7e2e5626c50f9cddce2edb`.
+Final 13-file tarball SHA-256:
+`83695fee98ccacdc5b1e53d58313adc35adb75c19f430a2f560d0a3789418487`.
+Private evidence is under `.mesh/`. No Git push, npm/GitHub release, Docker registry
+push, production Hub upgrade, remote Node change or daily Codex modification was
+performed. Public-domain ACME/multi-user load and a new three-machine native run
+remain unverified; shared SQLite/host resource fairness is bounded by documented
+limits, not presented as full performance isolation.

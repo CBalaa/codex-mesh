@@ -87,7 +87,8 @@ def main():
             endpoint = '/v1/enrollment/'+created['request_id']
             check('urlUsesConfiguredOrigin', created['verification_uri'] == origin+'/activate/'+created['request_id'])
             check('lostStartReplaySameIdentity', request('/v1/enrollment/start', application)[1]['node_id'] == created['node_id'])
-            check('publicMetadataOmitsSecretsAndHashes', set(request(endpoint)[1]) == {'node_name', 'hostname', 'user_code', 'status', 'expires_at'})
+            check('anonymousMetadataRejected', request(endpoint)[0] == 401)
+            check('authenticatedMetadataOmitsSecretsAndHashes', set(request(endpoint, token=manager)[1]) == {'node_name', 'hostname', 'user_code', 'status', 'expires_at'})
             check('urlDoesNotAuthorizePoll', request(endpoint+'/poll', {}, 'wrong-secret-'*4)[0] == 401)
             check('unapprovedNodeCannotAuthenticate', request('/v1/node/check', token=node)[0] == 401)
             decision = {'decision': 'approve', 'user_code': created['user_code']}

@@ -24,6 +24,8 @@ pub enum Command {
         role: String,
         #[arg(long)]
         node_id: Option<String>,
+        #[arg(long)]
+        account_id: Option<String>,
     },
     /// Allow an existing management credential to approve browser node enrollment.
     AllowNodeEnrollment {
@@ -69,6 +71,7 @@ pub fn run(command: Command) -> Result<()> {
             name,
             role,
             node_id,
+            account_id,
         } => {
             ensure!(
                 !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control),
@@ -126,7 +129,15 @@ pub fn run(command: Command) -> Result<()> {
                 file.sync_all()?;
                 token
             };
-            let mut grant = json!({"name":name,"role":role,"node_id":id,"token_sha256":format!("{:x}",Sha256::digest(token.as_bytes()))});
+            let account = account_id
+                .or_else(|| {
+                    existing
+                        .as_ref()
+                        .and_then(|entry| entry.get("account_id")?.as_str().map(str::to_owned))
+                })
+                .unwrap_or_else(|| crate::accounts::LEGACY_ACCOUNT.to_owned());
+            crate::accounts::account_id(&account)?;
+            let mut grant = json!({"account_id":account,"name":name,"role":role,"node_id":id,"token_sha256":format!("{:x}",Sha256::digest(token.as_bytes()))});
             if let Some(value) = existing
                 .as_ref()
                 .and_then(|entry| entry.get("can_enroll_nodes"))
@@ -145,12 +156,12 @@ pub fn run(command: Command) -> Result<()> {
                 {
                     bail!("token already belongs to another credential");
                 }
-                entries.push(grant);
+                entries.push(grant.clone());
                 write_document(&credentials, &data)?;
             }
             println!(
                 "{}",
-                json!({"version":env!("CARGO_PKG_VERSION"),"role":role,"node_id":id,"token_file":token_file,"credentials":credentials,"hub_restart_required":false})
+                json!({"version":env!("CARGO_PKG_VERSION"),"account_id":grant["account_id"],"role":role,"node_id":id,"token_file":token_file,"credentials":credentials,"hub_restart_required":false})
             );
             Ok(())
         }
@@ -246,14 +257,19 @@ fn write_document(credentials: &Path, data: &Value) -> Result<()> {
     result
 }
 
-pub(crate) fn revoke_node(credentials: &Path, node_id: &str) -> Result<bool> {
+pub(crate) fn revoke_node(credentials: &Path, account_id: &str, node_id: &str) -> Result<bool> {
     let _lock = credential_lock(credentials)?;
     let mut data = read_document(credentials)?;
     let entries = data["credentials"]
         .as_array_mut()
         .context("invalid credentials document")?;
     let before = entries.len();
-    entries.retain(|entry| !(entry["role"] == "node" && entry["node_id"] == node_id));
+    entries.retain(|entry| {
+        let account = entry["account_id"]
+            .as_str()
+            .unwrap_or(crate::accounts::LEGACY_ACCOUNT);
+        !(entry["role"] == "node" && entry["node_id"] == node_id && account == account_id)
+    });
     if entries.len() == before {
         return Ok(false);
     }
@@ -263,6 +279,7 @@ pub(crate) fn revoke_node(credentials: &Path, node_id: &str) -> Result<bool> {
 
 pub(crate) fn provision_node_hash(
     credentials: &Path,
+    account_id: &str,
     name: &str,
     node_id: &str,
     digest: &str,
@@ -272,9 +289,13 @@ pub(crate) fn provision_node_hash(
     let entries = data["credentials"]
         .as_array_mut()
         .context("invalid credentials document")?;
-    let grant = json!({"name":name,"role":"node","node_id":node_id,"token_sha256":digest});
+    let grant = json!({"account_id":account_id,"name":name,"role":"node","node_id":node_id,"token_sha256":digest});
     if let Some(existing) = entries.iter().find(|entry| {
-        entry["name"] == name || entry["token_sha256"] == digest || entry["node_id"] == node_id
+        let account = entry["account_id"]
+            .as_str()
+            .unwrap_or(crate::accounts::LEGACY_ACCOUNT);
+        (account == account_id && (entry["name"] == name || entry["node_id"] == node_id))
+            || entry["token_sha256"] == digest
     }) {
         ensure!(
             existing == &grant,
@@ -301,6 +322,7 @@ mod tests {
             name: "node-one".into(),
             role: "node".into(),
             node_id: Some(id.clone()),
+            account_id: None,
         };
         run(issue()).unwrap();
         let before = std::fs::read(&file).unwrap();
@@ -316,7 +338,8 @@ mod tests {
                 token_file: root.join("different.token"),
                 name: "node-one".into(),
                 role: "node".into(),
-                node_id: Some(id)
+                node_id: Some(id),
+                account_id: None,
             })
             .is_err()
         );
@@ -334,6 +357,7 @@ mod tests {
         assert!(
             provision_node_hash(
                 &file,
+                crate::accounts::LEGACY_ACCOUNT,
                 "new-node",
                 &Uuid::new_v4().to_string(),
                 &"b".repeat(64)
@@ -341,8 +365,22 @@ mod tests {
             .is_err()
         );
         drop(lock);
-        provision_node_hash(&file, "new-node", &Uuid::nil().to_string(), &"b".repeat(64)).unwrap();
-        provision_node_hash(&file, "new-node", &Uuid::nil().to_string(), &"b".repeat(64)).unwrap();
+        provision_node_hash(
+            &file,
+            crate::accounts::LEGACY_ACCOUNT,
+            "new-node",
+            &Uuid::nil().to_string(),
+            &"b".repeat(64),
+        )
+        .unwrap();
+        provision_node_hash(
+            &file,
+            crate::accounts::LEGACY_ACCOUNT,
+            "new-node",
+            &Uuid::nil().to_string(),
+            &"b".repeat(64),
+        )
+        .unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 }

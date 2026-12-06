@@ -11,7 +11,7 @@
 <body>
   <header><a class="brand" href="/">M<span>Codex Mesh</span></a><span class="badge">机器接入授权</span></header>
   <main>
-    <section class="intro"><p class="eyebrow">NODE AUTHORIZATION</p><h1>批准这台机器接入。</h1><p>核对终端中的确认码，再使用现有的管理 Token 批准。</p></section>
+    <section class="intro"><p class="eyebrow">NODE AUTHORIZATION</p><h1>批准这台机器接入。</h1><p>核对你终端中的机器信息与确认码。</p></section>
     <p id="status" role="status" aria-live="polite">正在读取授权申请……</p>
     <section class="panel" id="request-panel" hidden>
       <h2>待接入机器</h2>
@@ -19,16 +19,13 @@
       <p class="hint">机器信息由申请端提供。请只批准你本人正在终端执行的 setup，并逐字核对确认码；不要仅根据名称批准。</p>
     </section>
     <section class="panel" id="authorize-panel" hidden>
-      <h2>使用管理会话授权</h2>
-      <p>使用 manager.token 中的管理凭据；该凭据须由 Hub 管理员显式开启节点接入授权权限。已登录的管理会话可直接复用。</p>
+      <h2>使用当前账户授权</h2>
+      <p>批准会把这台机器加入当前账户的 Mesh。普通用户可授权自己的机器；兼容管理 Token 仍需显式开启节点接入权限。</p>
       <form id="authorize-form">
-        <div id="token-field"><label for="token">管理 Token</label>
-        <input id="token" name="mesh-authorization" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴管理 token" required minlength="32" maxlength="256"></div>
-        <p id="manager-session" class="hint" hidden>已恢复此 Hub 的管理会话，无需再次输入 Token。</p>
         <label class="check confirmation"><input id="confirm-code" type="checkbox">我已确认此页面的确认码与目标机器终端中的一致。</label>
         <div class="row"><button id="approve" type="submit" disabled>批准接入</button><button id="deny" type="button" class="secondary">拒绝申请</button></div>
       </form>
-      <p class="hint">验证 Token 后，Hub 只保存不透明的临时管理会话并设置 HttpOnly Cookie，原始 Token 不写入浏览器存储，也不会交给接入的机器。每台机器自动使用独立节点凭据；此操作不会登记任何 Codex 会话或启动模型。</p>
+      <p class="hint">每台机器使用独立节点凭据；此操作不会登记任何 Codex 会话或启动模型。</p>
     </section>
     <noscript><p>此授权页面需要 JavaScript。也可在终端使用预先签发的节点 Token 文件完成 setup。</p></noscript>
   </main>

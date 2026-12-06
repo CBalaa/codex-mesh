@@ -27,6 +27,20 @@ ROOT = Path(__file__).resolve().parents[1]
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+def suppress_close(connection):
+    class SuppressClose:
+        async def __aenter__(self):
+            return await connection.__aenter__()
+        async def __aexit__(self, exc_type, exc, tb):
+            try:
+                return await connection.__aexit__(exc_type, exc, tb)
+            except ConnectionClosed:
+                if exc is not None:
+                    raise exc
+                return True
+    return SuppressClose()
+
+
 def http(origin, endpoint, token=None, body=None, method=None):
     headers = {}
     data = None
@@ -54,7 +68,8 @@ def probe_setup_name(root, origin, entered, expected):
     environment.pop("DISPLAY", None)
     environment.pop("WAYLAND_DISPLAY", None)
     module = (ROOT / "npm/lib/onboarding.mjs").as_uri()
-    source = f"import {{main}} from {json.dumps(module)}; await main(['setup','--hub',{json.dumps(origin)}],{{version:'0.4.0'}});"
+    version = json.loads((ROOT / "package.json").read_text())["version"]
+    source = f"import {{main}} from {json.dumps(module)}; await main(['setup','--hub',{json.dumps(origin)}],{{version:{json.dumps(version)}}});"
     master, slave = pty.openpty()
     process = subprocess.Popen(["node", "--input-type=module", "-e", source], stdin=slave, stdout=slave, stderr=slave, env=environment, close_fds=True)
     os.close(slave)
@@ -144,7 +159,7 @@ async def run(args):
             agent_keep = str(uuid.uuid4())
             agent_delete = str(uuid.uuid4())
             agent_name = "delete-me"
-            async with connect(f"ws://127.0.0.1:{port}/v1/node", additional_headers={"Authorization": "Bearer " + node_token}, proxy=None) as websocket:
+            async with suppress_close(connect(f"ws://127.0.0.1:{port}/v1/node", additional_headers={"Authorization": "Bearer " + node_token}, proxy=None)) as websocket:
                 async def call(request_id, method, params):
                     await websocket.send(json.dumps({"id": request_id, "method": method, "params": params}))
                     response = json.loads(await asyncio.wait_for(websocket.recv(), 5))
@@ -197,7 +212,7 @@ async def run(args):
                 await asyncio.wait_for(closed.wait(), 5)
                 check("DeletedNodeConnectionClosed", closed.is_set())
                 heartbeat_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                with contextlib.suppress(asyncio.CancelledError, ConnectionClosed):
                     await heartbeat_task
                 serve_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

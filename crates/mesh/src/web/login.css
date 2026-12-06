@@ -1,0 +1,2 @@
+/* Derived from Pico's official v1-sign-in example, commit b168207. */
+body>main{display:flex;flex-direction:column;justify-content:center;min-height:100vh;padding:1rem 0}.login-card{max-width:480px;width:100%;margin:auto;padding:2rem;overflow:hidden}.login-card hgroup{margin-bottom:1.5rem}.login-card button{width:100%}.token-login{margin-top:1.5rem}.token-login form{margin-top:1rem}#status{min-height:1.5rem;margin:1rem 0 0;color:var(--form-element-invalid-border-color)}#status:empty{margin:0}@media(max-width:576px){body>main{padding:0}.login-card{padding:1.25rem;margin:0}}

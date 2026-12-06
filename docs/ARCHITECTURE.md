@@ -124,10 +124,11 @@ front the still-loopback-only Hub for public domain use.
 Interactive first setup asks for a display name (hostname by default), then
 prints a short-lived `/activate/<request-id>` link and confirmation code. Node
 hello carries that display name, so internal credential labels such as
-`browser-<request-id>` are not used as the dashboard machine name. The existing management credential can approve only after the
-Hub operator explicitly enables its `can_enroll_nodes` flag; existing `client`
-role/default operation grants never imply this new permission. No new management
-Token is introduced. The dashboard still reads metadata; the separate activation
+`browser-<request-id>` are not used as the dashboard machine name. Legacy management credentials approve only after the
+Hub operator explicitly enables `can_enroll_nodes`; existing `client`
+role/default operation grants never imply this permission. Password-authenticated
+accounts may enroll Nodes into their own account. The dashboard reads only that
+account's metadata; the separate activation
 page can approve/deny node admission, never enroll a Codex thread or run inference.
 
 CLI generates a random per-machine Node Token and independent claim secret,
@@ -163,3 +164,41 @@ Non-interactive setup never waits for human browser approval. Exact Hub/package
 release checks remain in place (protocol version 1); clients and Hub must be
 deliberately upgraded to the same release. No public deployment, publication or
 ordinary daemon restart is an implicit part of upgrading packages.
+
+
+## Multi-account isolation (0.6.0 candidate)
+
+A single Hub and SQLite database serve multiple independent accounts. Every
+credential and Mesh record has an internal `account_id`; the native Thread ID
+remains the Agent identity within that account. Node/Agent foreign keys and
+message/create idempotency keys include the account, so identical UUIDs or display
+names in different accounts cannot overwrite or block one another. Account IDs are
+authorization metadata, not credentials.
+
+The `legacy`/`owner` account is created by the transactional schema migration. All
+pre-0.6 credentials and records map to it, preserving existing Tokens and data.
+New accounts use random UUIDs. A server operator can issue account-bound client or
+Node Tokens with `credentials issue --account-id`; browser-approved Node grants
+carry the approving account automatically.
+
+Passwords use Argon2id with random salts and the encoded PHC string in SQLite.
+Password work runs on at most two blocking tasks, with login rate limits. Opaque
+seven-day web sessions remain in Hub memory and are checked against account status
+and authentication version on every use. No JWT or browser credential storage is
+used. Administrators can create, disable/enable and reset users, but administer
+accounts only: their own Mesh queries and native routes remain tenant-scoped.
+Disabling an account revokes its web sessions and closes its existing Node/client/
+native connections; other accounts remain connected.
+
+All Node/Agent/message queries, routing calls, native controller leases and pending
+responses carry account scope. Internal broadcast events are filtered by account
+before delivery and the internal account tag is removed. Maintenance may scan all
+accounts for liveness/delivery, but routing uses composite account/Node keys.
+Browser activation requires login and binds the request on first approval; other
+accounts receive the same unknown-enrollment response. Existing confirmation,
+claim, recovery and no-automatic-join rules are unchanged.
+
+The separate `/login` page adapts Pico's official v1-sign-in template using a fixed,
+locally embedded CSS file and no frontend runtime. The dashboard and activation
+pages retain their existing structure. Public registration, social login, email
+recovery and cross-account administration views are intentionally absent.

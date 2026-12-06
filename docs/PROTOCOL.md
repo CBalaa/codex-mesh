@@ -18,9 +18,14 @@ name and protocol version, without cluster information.
 | `GET /v1/node` (WebSocket) | Node | Outbound Node connection, calls, events, replies |
 | `GET /v1/client` (WebSocket) | Operator client | Control calls and cluster/native event subscription |
 | `POST /v1/rpc` | Operator client | One control request and response; browser session cookie accepted |
-| `POST /v1/web/session` | Operator client | Exchange bearer Token for a seven-day opaque HttpOnly session cookie |
+| `POST /v1/auth/login` | Account username/password | Establish a seven-day opaque HttpOnly account session |
+| `POST /v1/web/session` | Operator client | Exchange a compatible bearer Token for the same account-bound cookie |
 | `GET /v1/web/session` | Browser session | Check whether the current cookie is valid |
 | `DELETE /v1/web/session` | Browser session | Remove the server session and expire its cookie |
+| `POST /v1/account/password` | Browser session | Change own password and revoke existing account sessions |
+| `GET/POST /v1/admin/accounts` | Administrator session | List/create accounts without exposing other Mesh data |
+| `POST /v1/admin/accounts/{id}/password` | Administrator session | Reset an account password and revoke its sessions |
+| `POST /v1/admin/accounts/{id}/disabled` | Administrator session | Disable/enable an account and fence its existing connections |
 | `GET /v1/app?node_id=<UUID-or-unique-name>&global=true` (WebSocket) | Operator client | Native App Server router; omit `global=true` for a selected-Node view |
 
 Credentials are provisioned in a private file (mode 0600), not enrolled through
@@ -29,8 +34,8 @@ authentication. Example structure uses placeholders, not usable credentials:
 
 ```json
 {"credentials":[
-  {"token_sha256":"<64 lowercase hex characters>","role":"node","node_id":"<persistent UUID>","name":"ascend"},
-  {"token_sha256":"<different digest>","role":"client","name":"operator","operations":["mesh.list_nodes","mesh.list_agents"]}
+  {"account_id":"<account UUID>","token_sha256":"<64 lowercase hex characters>","role":"node","node_id":"<persistent UUID>","name":"ascend"},
+  {"account_id":"<same account UUID>","token_sha256":"<different digest>","role":"client","name":"operator","operations":["mesh.list_nodes","mesh.list_agents"]}
 ]}
 ```
 
@@ -384,3 +389,26 @@ same-state denial/cancellation are idempotent. Pending request lifetime is 600s;
 old terminal records may be cleaned after 24h. No session identity or model input
 is created by these interfaces. Client-generated node Token plaintext stays local;
 Hub stores its hash in the existing credential document only after approval.
+
+
+## Account scoping (0.6.0 candidate)
+
+Every authenticated credential belongs to one account. Existing credential entries
+without `account_id` are interpreted only as the compatible `legacy`/`owner`
+account. New entries should carry the account UUID explicitly. The Hub checks the
+account is enabled on authentication and before dispatched operations.
+
+All Mesh lookups, writes, idempotency keys, routes and events are scoped by that
+account. Node and native Thread UUIDs may be repeated by different accounts without
+collision; message and create idempotency keys likewise include the account. A
+foreign account's identifiers return the same rejection whether or not an object
+exists. Account administrators manage users through the dedicated account API, not
+through peer Mesh methods, and receive no global cross-account Mesh view.
+
+Password login accepts only a bounded JSON `{username,password}` body. Login errors
+are generic and rate-limited. Web sessions are opaque and account-bound. Activation
+metadata/decision requires a session or compatible client credential; first
+approval binds the enrollment to that account. CLI poll/complete/cancel still use
+the independent claim secret and do not accept a browser password. The Mesh
+protocol version remains 1, while Hub/package exact release checks move together
+to the candidate release.

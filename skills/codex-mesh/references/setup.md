@@ -1,4 +1,4 @@
-# Host setup for packaged Mesh 0.5.1
+# Host setup for packaged Mesh 0.6.0
 
 The Skill supplies instructions; MCP performs actions; a persistent local Node
 receives messages and wakes explicitly enrolled native sessions. Installing or
@@ -6,10 +6,12 @@ loading this Skill does not enroll anything.
 
 A host operator installs the authorized npm package (or its local release tarball),
 then runs `codex-mesh setup` and `codex-mesh doctor`. Setup needs a running owning
-ordinary Codex daemon, a reachable authenticated Hub, browser approval with the existing authorized management Token (or an explicitly
-provided per-node token file for scripts), and allowed project directories.
-The CLI prints a link and confirmation code; the human approves on a trusted
-browser and the CLI saves independent node credentials automatically. Never ask
+ordinary Codex daemon, a reachable authenticated Hub and allowed project directories.
+The CLI prints a link and confirmation code. On the trusted browser, the user logs
+into their own account (or an explicitly authorized compatible management Token),
+returns to the activation link, verifies the code and approves. This binds the new
+Node credential to that account. Scripts can instead use an explicitly provided
+per-node token file. Never ask
 for a management Token through model tools or store it in a project.
 Machine authorization does not enroll this Codex session. If an existing saved
 Node Token receives HTTP 401, interactive setup asks before browser reauthorization;
@@ -32,7 +34,7 @@ supported reload or a new session. Do not call mesh_join merely to diagnose an
 installation. Doctor checks readiness without inference or enrollment.
 
 For an npm/npx MCP entry, first complete host setup, then use the exact authorized
-package version with `npx --yes --package=<package>@0.5.1 codex-mesh mcp --socket
+package version with `npx --yes --package=<package>@0.6.0 codex-mesh mcp --socket
 /private/mesh/mcp.sock`. The Node remains in stable managed storage. The package
 name is `@balababa/codex-mesh` under the maintainer personal scope; registry
 installation requires publication of that version. Do not install the unrelated unscoped `codex-mesh` package.

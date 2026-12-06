@@ -369,7 +369,7 @@ cargo build --release --locked
 npm run pack:release
 CODEX_MESH_PLAYWRIGHT_MODULE=/absolute/path/to/playwright \
   .mesh/venv/bin/python scripts/probe-npm-install.py \
-  --tarball artifacts/npm/balababa-codex-mesh-0.5.1.tgz \
+  --tarball artifacts/npm/balababa-codex-mesh-0.6.0.tgz \
   --evidence .mesh/npm-install-NEW-RUN.json \
   --browser-enrollment --systemd
 ```
@@ -399,11 +399,12 @@ CODEX_MESH_PLAYWRIGHT_MODULE=/absolute/path/to/playwright \
 The harness creates only a temporary Hub, credential document, SQLite database,
 PTY setup homes and transport-level fake Node. It never connects the destructive
 browser checks to an existing Hub. It tests blank/custom interactive setup names,
-Node hello display naming, real Chromium HttpOnly-cookie login/reload/logout,
-activation-page session reuse, grouped expand/collapse, Agent removal and Node
-removal. Backend assertions inspect the actual credential JSON and SQLite file,
-verify the removed Node Token receives HTTP 401 and its WebSocket closes, and
-preserve the manager credential.
+Node hello display naming, the Pico official-template login, Token and password
+sessions, reload/logout, activation-page session reuse, account creation/reset/
+disable/enable, self-service password change, separate user Mesh state, grouped
+expand/collapse, Agent removal and Node removal. Backend assertions inspect the
+actual credential JSON and SQLite file, verify the removed Node Token receives
+HTTP 401 and its WebSocket closes, and preserve the manager credential.
 
 This is not a native Codex/model test: Agents are synthetic metadata owned by the
 fake transport Node, and no native history is read or created. The setup PTY runs
@@ -429,3 +430,37 @@ container Caddy service and retains the same private `hub-state` volume on
 re-creation. A Compose `healthy` status currently checks only `codex-mesh
 --version`; external TLS, unauthenticated 401, real WebSocket admission and
 browser/model acceptance remain separate checks.
+
+
+## Multi-account and migration acceptance (0.6.0 candidate)
+
+Run the real two-account transport/browser-independent checks with the existing
+ignored Python environment:
+
+```sh
+.mesh/venv/bin/python scripts/probe-multi-account.py \
+  --binary target/release/codex-mesh \
+  --evidence .mesh/multi-account-NEW-RUN.json
+```
+
+This creates only a temporary Hub and synthetic transport Nodes. It covers real
+password/Token login, account administration, identical Node/Thread/message IDs,
+cross-account RPC/native/delete rejection, Agent/native event filtering,
+independent native controller leases, enrollment ownership, login rate limits,
+and account disable/enable connection fencing. It uses no Codex daemon, model or
+native history.
+
+For migration, download and checksum the published 0.5.1 GitHub asset, then use it
+to create a real old database before opening it with the new binary:
+
+```sh
+.mesh/venv/bin/python scripts/probe-account-migration.py \
+  --old-binary /absolute/path/to/codex-mesh-0.5.1-linux-x86_64-gnu \
+  --new-binary target/release/codex-mesh \
+  --evidence .mesh/account-migration-NEW-RUN.json
+```
+
+The script checks the exact old/new versions and preserves actual old Node/Agent/
+message/create/enrollment records, credentials and owner mapping. Rust schema
+tests separately prove foreign-key failure rollback. Use a new evidence path for
+every run and never point either probe at production state.

@@ -201,3 +201,13 @@ The existing reverse proxy must preserve `/activate/*` and `/v1/enrollment/*`;
 the catch-all Caddy reverse_proxy already does. Keep request bodies and
 Authorization headers out of logs. File-based node provisioning remains
 available for scripts. This change does not deploy or upgrade the public Hub.
+
+
+## Multi-account activation (0.6.0 candidate)
+
+The activation link returns to `/login` when no session exists. Users authenticate
+with their own username/password; the compatible manager Token remains available
+for `owner`. Metadata and decisions bind to that account, and another account
+receives an unknown-enrollment response. There is no public registration or
+cross-account approval. Existing confirmation codes, claim secrets, HTTPS and
+loopback-only Hub requirements remain unchanged.

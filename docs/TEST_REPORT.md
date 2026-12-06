@@ -1,10 +1,11 @@
 # Measured test report
 
-Current scope, **2026-12-06**: 0.5.1 adds explicit saved-credential
-reauthorization; its final dated section records the measured acceptance. The
-standalone management TUI launcher remains removed; Hub/web, Node, ordinary Codex
-MCP/Skill and native routing infrastructure remain. Earlier TUI runs are
-historical evidence and do not describe current command availability.
+Current scope, **2026-12-06**: the locally verified 0.6.0 candidate adds
+multi-account isolation and password login; the final dated section records its
+acceptance. The published baseline remains 0.5.1. The standalone management TUI
+launcher remains removed; Hub/web, Node, ordinary Codex MCP/Skill and native
+routing infrastructure remain. Earlier TUI runs are historical evidence and do
+not describe current command availability.
 
 The initial cluster status below was recorded on **2026-12-04**. This report
 separates measured native/runtime capabilities from full project acceptance;
@@ -1443,3 +1444,71 @@ returned 0.5.1. A repository-subdirectory attempt returned ambient 0.1.0 and is
 not counted as registry evidence. Temporary registry installations/caches and the
 GitHub download fixture were removed. No production or daily installation was
 changed.
+
+
+## 2026-12-06 — 0.6.0 multi-account candidate
+
+Scope: account authentication, compatible owner migration, full tenant routing,
+account administration, browser enrollment ownership and Pico official-template
+login. Protocol version remains 1; source/package versions are 0.6.0.
+
+| Check | Final measured result |
+| --- | --- |
+| Formatter / warning-denied locked all-target Clippy | Passed |
+| `cargo test --workspace --locked` | **57 passed, 1 conditionally ignored** |
+| `npm test` | **23/23 passed** |
+| Native patch replay | 8 patches / 70 upstream files matched |
+| `probe-multi-account.py` | **39/39 passed**, `.mesh/multi-account-060.json` |
+| `probe-enrollment-http.py` | **21/21 passed**, `.mesh/enrollment-http-060.json` |
+| `probe-web-management.py` | **11 orchestration + 25 browser checks passed**, `.mesh/web-management-060.json` |
+| `probe-account-migration.py` | **22/22 passed**, `.mesh/account-migration-060-dev.json` |
+| Final packaged workflow | **58/58 passed**, `.mesh/npm-install-060.json` |
+| Compose / Docker | Both configurations valid; image built and reports 0.6.0 |
+
+The real two-account run used actual Node/client/native WebSockets and transport
+metadata, no Codex/model/history. It verified password and Token login, generic
+unknown login rejection, rate limiting, account creation, Alice password-approved
+enrollment and Bob's 404/decision rejection, identical Node/Thread/message IDs,
+cross-account get/send/rename/native/delete rejection, event filtering, independent
+native controller leases, and account disable closing existing Alice connections
+without affecting Bob. Re-enabling restored only Alice's admission.
+
+Real migration first ran the downloaded, checksum-verified 0.5.1 GitHub binary. It
+created an actual old Node, Agent, durable message, create idempotency record and
+completed browser enrollment, then opened the same database/credentials with 0.6.0.
+Both Node Tokens and the manager Token worked, the old message was readable, the
+owner account was enabled/admin with no initial password, every old table mapped to
+`legacy`, foreign keys passed and `user_version=1`. A new account was then created
+through the migrated Hub. Schema unit tests also proved invalid old relationships
+roll back rather than partially migrating.
+
+Chromium used the actual Pico login, Token and password sessions, local immutable
+Pico CSS (72,305 bytes), reload/logout, activation session reuse, account create/
+reset/disable/enable, separate empty user Mesh, self password change/relogin,
+mobile layout, existing grouped deletion and no third-party requests or browser
+Token storage. Cross-origin login was rejected and no page errors occurred. Desktop
+screenshots `.mesh/060-login.png` and `.mesh/060-dashboard.png` were visually
+inspected; a visual rerun passed the same checks.
+
+The final 13-file npm tarball used global/npx installations, systemd/process Nodes,
+real Chromium initial authorization and saved-Token reauthorization, genuine Codex
+join/query/send/automatic wake/result 899/inbox/leave and Hub cleanup. It reported
+`mock_model=false` and no cleanup notes. Tarball SHA-256 is
+`83695fee98ccacdc5b1e53d58313adc35adb75c19f430a2f560d0a3789418487`;
+release executable SHA-256 is
+`46bd62b00b292040e75aee0529882bbea5900fd57e7e2e5626c50f9cddce2edb`.
+
+Docker image ID:
+`sha256:99103dd32cf70a8c3949d30f4fde5f02049c88509017eac29731f0d70ddb3d2a`.
+Fresh container setup performed owner Token login, account creation and password
+login. A separate 0.5.1 container volume was stopped and restarted with 0.6.0;
+manager Token, Node credential and actual Node record remained usable. Test
+containers, volumes and private credentials were cleaned. These were loopback
+checks, not public TLS/ACME tests.
+
+Early harness iterations corrected test-only HTTP method, WebSocket close handling
+and current-websockets API assumptions; failed development evidence was not counted
+as final acceptance. No production defect is claimed from those harness mistakes.
+No new three-machine run, production deployment, Git push, package publication or
+registry-image push occurred. Account deletion and distributed/performance-grade
+isolation remain outside this candidate.

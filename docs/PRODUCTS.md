@@ -1,8 +1,8 @@
 # 三个使用入口
 
 Codex Mesh 的日常入口是服务端、普通 Codex 接入、集群管理工具。
-三个入口绑定到同一个 **0.5.1 发布版本**，包含预编译 Rust
-二进制、启动器和 Skill。普通用户从 [INSTALL.md](INSTALL.md) 的 npm/setup/doctor
+已发布入口绑定到 **0.5.1**；当前源码是包含多用户隔离的 **0.6.0 候选版本**。
+候选实现包含预编译 Rust 二进制、启动器和 Skill。普通用户从 [INSTALL.md](INSTALL.md) 的 npm/setup/doctor
 流程开始；下文底层命令也供运维使用。
 
 仓库构建一个独立的 `codex-mesh` 可执行文件，按子命令提供服务；Skill
@@ -12,7 +12,7 @@ Codex Mesh 的日常入口是服务端、普通 Codex 接入、集群管理工�
 | --- | --- | --- |
 | Mesh 服务端 | `codex-mesh hub` | 公网服务器上的集群维护者 |
 | 普通 Codex 接入 | `codex-mesh node` 本机桥接、`codex-mesh mcp`、`codex-mesh` Skill | 每台工作机器上的普通 Codex |
-| 集群管理工具 | `codex-mesh agents` | 需要查看全网 Agent 的用户 |
+| 集群管理工具 | `codex-mesh agents` | 查看自己账户内 Agent 的用户 |
 
 ## 1. 部署服务端
 
@@ -32,15 +32,15 @@ codex-mesh hub --bind 127.0.0.1:9010 \
 ```json
 {
   "credentials": [
-    {"name": "my-workstation", "role": "node", "node_id": "<node UUID>", "token_sha256": "<64 hex characters>"},
-    {"name": "my-manager", "role": "client", "token_sha256": "<independent 64 hex characters>", "can_enroll_nodes": true}
+    {"account_id": "legacy", "name": "my-workstation", "role": "node", "node_id": "<node UUID>", "token_sha256": "<64 hex characters>"},
+    {"account_id": "legacy", "name": "my-manager", "role": "client", "token_sha256": "<independent 64 hex characters>", "can_enroll_nodes": true}
   ]
 }
 ```
 
 每台机器分配独立的节点 token，管理工具使用独立的 client token。原始 token
 仅保存在相应客户端的私有文件中。`credentials issue` 在 Hub 主机签发私有 token 文件并原子更新授权；
-新连接读取更新后的凭据文件，无需重启 Hub。手工删除授权不会主动断开既有连接；网页“删除节点”操作会同时撤销授权并断开连接。
+新连接读取更新后的凭据文件，无需重启 Hub。0.6.0 候选版本用 `--account-id UUID` 给其他账户签发凭据；省略只归入兼容的 `legacy/owner`。手工删除授权不会主动断开既有连接；网页“删除节点”操作只撤销当前账户的授权并断开其连接。
 
 “公网服务器”指 Hub 的部署位置。目前验证的远程访问方式包括认证 SSH 隧道和已配置 HTTPS 反向代理；Hub 始终监听 loopback，不能直接以明文方式暴露到公网。客户端有直接 SSH
 连接时可使用：
@@ -50,14 +50,14 @@ ssh -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:19010:127.0.0.1:9010 your-hub-host
 ```
 
-网页管理入口 `/` 使用同一管理凭据建立 7 天 HttpOnly 会话。节点按所属关系包含各自 Agent，可展开查看或删除。删除 Agent 需要其 Node 在线，只改变 Mesh 成员状态；删除 Node 会删除该 Node 的服务端授权条目、断开连接并清理 Hub 元数据。原生 Codex 会话与历史始终保留。
+0.6.0 候选版本的 `/login` 使用 Pico 官方登录模板。管理员可继续使用现有管理 Token，也可使用账户密码；登录后创建/禁用/启用用户和重置密码。每个账户只能查看自己的节点与 Agent。会话仍为 7 天 HttpOnly Cookie。节点按所属关系包含各自 Agent，可展开查看或删除。删除 Agent 需要其 Node 在线，只改变 Mesh 成员状态；删除 Node 会删除该 Node 的服务端授权条目、断开连接并清理 Hub 元数据。原生 Codex 会话与历史始终保留。
 
 跨机器测试部署细节见 [DEPLOYMENT.md](DEPLOYMENT.md)。其中的脚本面向已授权
 测试机群；它不等同于任意主机的普通 Codex 安装器。当前域名的公网 TLS 由操作者配置；本次浏览器授权仅在隔离 Hub 上实测。
 
 ## 浏览器授权节点接入（0.4.0）
 
-对现有管理凭据显式执行 `credentials allow-node-enrollment --credentials PATH --name web-manager`，无需创建或轮换管理 Token。Hub 使用 `--public-url https://你的域名` 配置确认链接。普通机器首次交互 setup 可输入节点显示名称（默认主机名），随后打印链接和确认码；管理员在网页核对机器信息、确认码后，用同一个 manager.token 批准。已登录网页管理会话可直接复用，不必再次输入 Token。Hub 仅保存客户端生成的节点 Token 哈希；CLI 私下保存独立 Token。全程不登记 Codex 会话。
+对现有管理凭据显式执行 `credentials allow-node-enrollment --credentials PATH --name web-manager`，无需创建或轮换管理 Token。Hub 使用 `--public-url https://你的域名` 配置确认链接。普通机器首次交互 setup 可输入节点显示名称（默认主机名），随后打印链接和确认码。0.6.0 候选版本中，用户在登录页使用账户密码或兼容管理 Token，再返回激活页核对机器信息、确认码并批准；申请及签发的 Node 凭据绑定当前账户，其他账户不可见。Hub 仅保存客户端生成的节点 Token 哈希；CLI 私下保存独立 Token。全程不登记 Codex 会话。
 
 ## 2. 给普通 Codex 安装 MCP 和 Skill
 

@@ -8,7 +8,7 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS enrollments (
         request_id TEXT PRIMARY KEY, node_id TEXT NOT NULL UNIQUE,
-        node_name TEXT NOT NULL, hostname TEXT NOT NULL,
+        account_id TEXT, node_name TEXT NOT NULL, hostname TEXT NOT NULL,
         token_sha256 TEXT NOT NULL UNIQUE, claim_sha256 TEXT NOT NULL UNIQUE,
         user_code TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
         expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);",
@@ -126,6 +126,7 @@ fn same_digest(a: &str, b: &str) -> bool {
 struct Enrollment {
     id: String,
     node_id: String,
+    account_id: Option<String>,
     node_name: String,
     hostname: String,
     digest: String,
@@ -137,8 +138,8 @@ struct Enrollment {
 fn read(db: &Connection, id: &str) -> Result<Enrollment> {
     anyhow::ensure!(Uuid::parse_str(id).is_ok(), "unknown enrollment");
     db.execute("UPDATE enrollments SET status='expired' WHERE request_id=?1 AND status='pending' AND expires_at<=?2", params![id,now()])?;
-    Ok(db.query_row("SELECT request_id,node_id,node_name,hostname,token_sha256,claim_sha256,user_code,status,expires_at FROM enrollments WHERE request_id=?1", [id], |row| Ok(Enrollment {
-        id:row.get(0)?,node_id:row.get(1)?,node_name:row.get(2)?,hostname:row.get(3)?,digest:row.get(4)?,claim:row.get(5)?,code:row.get(6)?,status:row.get(7)?,expires:row.get(8)?,
+    Ok(db.query_row("SELECT request_id,node_id,account_id,node_name,hostname,token_sha256,claim_sha256,user_code,status,expires_at FROM enrollments WHERE request_id=?1", [id], |row| Ok(Enrollment {
+        id:row.get(0)?,node_id:row.get(1)?,account_id:row.get(2)?,node_name:row.get(3)?,hostname:row.get(4)?,digest:row.get(5)?,claim:row.get(6)?,code:row.get(7)?,status:row.get(8)?,expires:row.get(9)?,
     }))?)
 }
 fn finalize_approval(hub: &Hub, entry: &Enrollment) -> Result<()> {
@@ -151,12 +152,30 @@ fn finalize_approval(hub: &Hub, entry: &Enrollment) -> Result<()> {
         read(&db, &entry.id)?
     };
     anyhow::ensure!(entry.status == "approving", "enrollment is not approving");
+    let account = entry
+        .account_id
+        .as_deref()
+        .context("enrollment account missing")?;
+    let nodes: i64 = hub
+        .db
+        .lock()
+        .map_err(|_| anyhow!("database unavailable"))?
+        .query_row(
+            "SELECT count(*) FROM nodes WHERE account_id=?1",
+            [account],
+            |row| row.get(0),
+        )?;
+    anyhow::ensure!(
+        nodes < crate::accounts::MAX_ACCOUNT_NODES as i64,
+        "account node capacity reached"
+    );
     let credentials = hub
         .credentials_file
         .as_ref()
         .context("Hub credentials file is unavailable")?;
     crate::credentials::provision_node_hash(
         credentials,
+        account,
         &format!("browser-{}", entry.id),
         &entry.node_id,
         &entry.digest,
@@ -265,16 +284,37 @@ async fn start(State(hub): State<Arc<Hub>>, Json(request): Json<Start>) -> Respo
         ),
     }
 }
-async fn metadata(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Response {
+async fn metadata(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     if limited(&hub, "metadata", 1200) {
         return error(StatusCode::TOO_MANY_REQUESTS, "too many requests");
     }
+    let manager = if headers.contains_key(header::AUTHORIZATION) {
+        hub.authenticate(&headers)
+    } else {
+        if !account_web::same_origin(&hub, &headers) {
+            return error(StatusCode::FORBIDDEN, "cross-origin request rejected");
+        }
+        hub.authenticate_web(&headers)
+    };
+    let Some(manager) = manager.filter(|credential| credential.role == "client") else {
+        return error(StatusCode::UNAUTHORIZED, "login required");
+    };
     let result = hub.db.lock().ok().and_then(|db| read(&db, &id).ok());
     match result {
-        Some(e) => output(
-            json!({"node_name":e.node_name,"hostname":e.hostname,"user_code":e.code,"status":if e.status=="approving" {"pending"} else {&e.status},"expires_at":e.expires}),
-        ),
-        None => error(StatusCode::NOT_FOUND, "unknown enrollment"),
+        Some(e)
+            if e.account_id
+                .as_deref()
+                .is_none_or(|account| account == manager.account_id) =>
+        {
+            output(
+                json!({"node_name":e.node_name,"hostname":e.hostname,"user_code":e.code,"status":if e.status=="approving" {"pending"} else {&e.status},"expires_at":e.expires}),
+            )
+        }
+        _ => error(StatusCode::NOT_FOUND, "unknown enrollment"),
     }
 }
 fn claim(hub: &Hub, id: &str, headers: &HeaderMap) -> Result<Enrollment> {
@@ -324,6 +364,9 @@ async fn decision(
     let manager = if headers.contains_key("authorization") {
         hub.authenticate(&headers)
     } else {
+        if !account_web::same_origin(&hub, &headers) {
+            return error(StatusCode::FORBIDDEN, "cross-origin request rejected");
+        }
         hub.authenticate_web(&headers)
     };
     let Some(manager) = manager.filter(|c| c.role == "client" && c.can_enroll_nodes) else {
@@ -339,6 +382,13 @@ async fn decision(
         let entry = {
             let db = hub.db.lock().map_err(|_| anyhow!("database unavailable"))?;
             let mut entry = read(&db, &id)?;
+            anyhow::ensure!(
+                entry
+                    .account_id
+                    .as_deref()
+                    .is_none_or(|account| account == manager.account_id),
+                "unknown enrollment"
+            );
             anyhow::ensure!(
                 same_digest(&request.user_code, &entry.code),
                 "confirmation code mismatch"
@@ -356,15 +406,26 @@ async fn decision(
                     || (entry.status == "approving" && request.decision == "approve"),
                 "enrollment is no longer pending"
             );
+            if request.decision == "approve" && entry.account_id.is_none() {
+                let pending: i64 = db.query_row(
+                    "SELECT count(*) FROM enrollments WHERE account_id=?1 AND status IN ('pending','approving') AND expires_at>?2",
+                    params![manager.account_id, now()], |row| row.get(0),
+                )?;
+                anyhow::ensure!(
+                    pending < crate::accounts::MAX_ACCOUNT_ENROLLMENTS as i64,
+                    "account enrollment capacity reached"
+                );
+            }
             entry.status = if request.decision == "approve" {
                 "approving"
             } else {
                 "denied"
             }
             .to_owned();
+            entry.account_id = Some(manager.account_id.clone());
             db.execute(
-                "UPDATE enrollments SET status=?1 WHERE request_id=?2",
-                params![entry.status, id],
+                "UPDATE enrollments SET account_id=?1,status=?2 WHERE request_id=?3",
+                params![entry.account_id, entry.status, id],
             )?;
             entry
         };
@@ -460,6 +521,7 @@ mod tests {
             name: "manager".into(),
             role: "client".into(),
             node_id: None,
+            account_id: None,
         })
         .unwrap();
         let manager = std::fs::read_to_string(&manager_token)
@@ -555,6 +617,7 @@ mod tests {
             name: "manager".into(),
             role: "client".into(),
             node_id: None,
+            account_id: None,
         })
         .unwrap();
         assert_eq!(original, std::fs::read(root.join("manager.token")).unwrap());
@@ -580,7 +643,8 @@ mod tests {
             .status(),
             StatusCode::OK
         );
-        let public = body(metadata(State(hub.clone()), Path(id.clone())).await).await;
+        let public =
+            body(metadata(State(hub.clone()), Path(id.clone()), headers(&manager)).await).await;
         for key in ["token_sha256", "claim_sha256", "node_id"] {
             assert!(public.get(key).is_none());
         }

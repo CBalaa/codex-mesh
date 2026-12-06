@@ -201,22 +201,25 @@ Default patched tool-output delivery continues to reject peer steer requests.
 
 ## Browser node authorization
 
-A `client` Token requires explicit `can_enroll_nodes: true` to approve a machine.
-Use `credentials allow-node-enrollment --credentials PATH --name web-manager`
-on the Hub host to enable this right without rotating/creating a management Token.
-The same manager credential then authorizes dashboard access and node admission.
+A legacy `client` Token requires explicit `can_enroll_nodes: true` to approve a
+machine. Use `credentials allow-node-enrollment --credentials PATH --name
+web-manager` to enable this right without rotating/creating that Token. A
+password-authenticated account can approve into its own Mesh. Both paths bind the
+resulting Node credential to the authenticated account; neither permits a
+cross-account approval.
 An enrollment URL is not a credential: it cannot approve, cancel or claim the
 request. The separate random claim secret stays in a private local resumable file.
 
 CLI-generated Node Token plaintext never enters the enrollment request or Hub
 storage. The usual authenticated `/v1/node/check` sends it in the Authorization
-header after approval. Browser login sends the management Token once in an
-Authorization header to the configured same origin. Hub returns an opaque random
-seven-day session cookie with HttpOnly and SameSite=Strict (Secure for an HTTPS
-public URL); neither cookie nor browser storage contains the original Token.
-Sessions are bounded, held only in Hub memory, revalidate the current management
-grant on every use, and are removed by logout or Hub restart. Authorization URLs
-contain neither Token nor claim secret.
+header after approval. Password login uses a bounded same-origin JSON request;
+compatible Token login sends that Token once in an Authorization header. Hub
+returns an opaque random seven-day account session cookie with HttpOnly and
+SameSite=Strict (Secure for an HTTPS public URL); neither cookie nor browser
+storage contains the password or original Token. Sessions are bounded, held only
+in Hub memory, revalidate account status/authentication version and any current
+management grant on every use, and are removed by logout, account changes or Hub
+restart. Authorization URLs contain neither password, Token nor claim secret.
 Verify the confirmation code and machine information against your own terminal;
 self-reported hostnames are not machine attestation. Request IDs are random,
 short-lived requests are bounded/rate-limited, and metadata is intentionally
@@ -226,3 +229,33 @@ This does not change sandbox/approval, enrolled native identities or Hub's role.
 Setup still does not join any Codex session. Node credentials remain independent
 per machine, and HTTP plaintext remains restricted to loopback. Global rate
 windows reset on Hub restart and are not a distributed anti-abuse service.
+
+
+## Multi-account authentication and isolation
+
+The 0.6.0 candidate treats the account as a mandatory Hub authorization boundary.
+Passwords are checked with Argon2id, never stored in plaintext, and password work
+is bounded to two blocking tasks. Unknown and disabled accounts use the same login
+failure response and a dummy hash path. Login endpoints apply source/account rate
+limits; proxy addresses are trusted only from loopback. Account/password mutations
+and cookie-authenticated RPC/enrollment writes enforce same-origin requests.
+
+Users have independent UUIDs and enabled/disabled/authentication-version state.
+Opaque memory-only web sessions are bound to both. Password changes and resets
+invalidate sessions; disabling also closes existing Node, client and native
+connections. The last enabled administrator cannot be disabled. Administrators
+can manage accounts but have no cross-account Mesh read or routing privilege.
+
+Credentials, Nodes, Agents, messages, create requests and enrollment grants carry
+`account_id`. Database foreign keys and idempotency constraints are composite, so
+one account cannot claim or invalidate another account's identifiers. All event
+subscribers filter by account before sending. Pending native calls, controller
+leases and response correlation use composite account/Node keys. Migration keeps
+all existing data and Tokens under the enabled `owner` account; invalid legacy
+relationships roll back the schema/data migration.
+
+The login page uses a vendored, fixed-version Pico CSS template with no external
+assets or analytics. Passwords and Tokens are cleared from form fields and are
+never persisted to browser storage. Cookies remain HttpOnly and SameSite=Strict;
+HTTPS uses Secure. There is no JWT, public registration, email/social flow or
+cross-account administration API.

@@ -4,3 +4,7 @@ Copyright 2025 OpenAI
 This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
 Copyright (c) 2016-2022 Florian Dehau
 Copyright (c) 2023-2025 The Ratatui Developers
+
+The login page adapts the Pico v1-sign-in example and vendors Pico CSS 1.5.13,
+licensed under the MIT license. Copyright (c) 2019-2024 Pico.
+See crates/mesh/src/web/vendor/pico-1.5.13.LICENSE for the license and exact source hashes.

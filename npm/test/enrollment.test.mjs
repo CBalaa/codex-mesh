@@ -34,11 +34,11 @@ test('browser approval transmits hashes, privately stores node credential and co
   f.setHandler(input=>{
     if(input.url.endsWith('/start'))return f.initial;
     if(input.url.endsWith('/poll'))return {status:++polls===1?'pending':'approved'};
-    if(input.url==='/v1/node/check')return {node_id:f.initial.node_id,version:'0.5.1',protocol_version:1};
+    if(input.url==='/v1/node/check')return {node_id:f.initial.node_id,version:'0.6.0',protocol_version:1};
     if(input.url.endsWith('/complete'))return {status:'completed'};
     assert.fail(input.url);
   });
-  const result=await browserEnrollment({...f,version:'0.5.1',nodeName:'a100',sleep:async()=>{},log:x=>logs.push(x),openBrowser:x=>opened.push(x)});
+  const result=await browserEnrollment({...f,version:'0.6.0',nodeName:'a100',sleep:async()=>{},log:x=>logs.push(x),openBrowser:x=>opened.push(x)});
   assert.equal(fs.readFileSync(path.join(f.root,'node.token'),'utf8').trim(),result.token);
   assert.equal(fs.statSync(path.join(f.root,'node.token')).mode&0o777,0o600);
   assert.equal(fs.existsSync(path.join(f.root,'enrollment.json')),false);
@@ -122,7 +122,7 @@ test('approved authorization remains recoverable after its original approval dea
 test('non-interactive setup with no credential fails promptly without enrollment request',async()=>fixture(async f=>{
   const {main}=await import('../lib/onboarding.mjs');
   const before=process.env.CODEX_MESH_HOME;process.env.CODEX_MESH_HOME=f.root;
-  try{await assert.rejects(main(['setup','--non-interactive','--hub',f.hub],{version:'0.5.1'}),/requires --node-token-file/);assert.equal(f.requests.length,0);assert.equal(fs.existsSync(path.join(f.root,'setup.lock')),false);}
+  try{await assert.rejects(main(['setup','--non-interactive','--hub',f.hub],{version:'0.6.0'}),/requires --node-token-file/);assert.equal(f.requests.length,0);assert.equal(fs.existsSync(path.join(f.root,'setup.lock')),false);}
   finally{if(before===undefined)delete process.env.CODEX_MESH_HOME;else process.env.CODEX_MESH_HOME=before;}
 }));
 
@@ -133,7 +133,7 @@ test('doctor reports incomplete authorization without calling Hub or joining a s
   await assert.rejects(browserEnrollment({...f,signal:controller.signal,log:()=>{},openBrowser:()=>{},sleep:async()=>controller.abort()}),/interrupted/);
   const count=f.requests.length,before=process.env.CODEX_MESH_HOME,exitCode=process.exitCode,log=console.log;let output='';
   process.env.CODEX_MESH_HOME=f.root;console.log=text=>output+=text;
-  try{await main(['doctor','--json'],{version:'0.5.1'});assert.equal(JSON.parse(output).checks[0].name,'browser authorization');assert.equal(f.requests.length,count);}
+  try{await main(['doctor','--json'],{version:'0.6.0'});assert.equal(JSON.parse(output).checks[0].name,'browser authorization');assert.equal(f.requests.length,count);}
   finally{console.log=log;process.exitCode=exitCode;if(before===undefined)delete process.env.CODEX_MESH_HOME;else process.env.CODEX_MESH_HOME=before;}
 }));
 

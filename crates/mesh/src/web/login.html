@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · Codex Mesh</title>
+  <link rel="stylesheet" href="/vendor/pico-1.5.13.min.css">
+  <link rel="stylesheet" href="/login.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="container">
+    <article class="login-card">
+      <hgroup>
+        <h1>登录 Codex Mesh</h1>
+        <p>进入你自己的节点与 Agent 网络。</p>
+      </hgroup>
+      <form id="login-form">
+        <label for="username">用户名</label>
+        <input id="username" name="login" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="64" autofocus>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="256">
+        <button id="login" type="submit">登录</button>
+      </form>
+      <details class="token-login">
+        <summary>管理员使用兼容 Token</summary>
+        <form id="token-form">
+          <label for="token">管理 Token</label>
+          <input id="token" type="password" autocomplete="off" spellcheck="false" required minlength="32" maxlength="256">
+          <button id="token-connect" type="submit" class="secondary">使用 Token 登录</button>
+        </form>
+      </details>
+      <p id="status" role="status" aria-live="polite"></p>
+    </article>
+    <noscript>登录需要 JavaScript。所有认证请求仅发送到当前 Hub。</noscript>
+  </main>
+</body>
+</html>

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use axum::{
     Json, Router,
     extract::{
-        DefaultBodyLimit, Query, State, WebSocketUpgrade,
+        ConnectInfo, DefaultBodyLimit, Query, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -25,8 +25,12 @@ use std::{
 use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
+#[path = "account_web.rs"]
+mod account_web;
 #[path = "enrollment.rs"]
 mod enrollment;
+#[path = "schema.rs"]
+mod schema;
 
 const MAX_FRAME: usize = 512 * 1024;
 const MAX_CONTENT: usize = 64 * 1024;
@@ -43,8 +47,14 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
+fn legacy_account() -> String {
+    crate::accounts::LEGACY_ACCOUNT.to_owned()
+}
+
 #[derive(Clone, Deserialize)]
 struct Credential {
+    #[serde(default = "legacy_account")]
+    account_id: String,
     token_sha256: String,
     role: String,
     #[serde(default)]
@@ -70,13 +80,17 @@ struct NodeConnection {
 }
 
 struct Pending {
+    account_id: String,
     node_id: String,
     generation: i64,
     tx: oneshot::Sender<Value>,
 }
 
+#[derive(Clone)]
 struct WebSession {
-    credential_sha256: String,
+    credential_sha256: Option<String>,
+    account_id: String,
+    auth_version: i64,
     expires_at: i64,
 }
 
@@ -84,16 +98,19 @@ struct Hub {
     db: Mutex<Connection>,
     public_url: Option<String>,
     enrollment_limits: Mutex<HashMap<String, (i64, u32)>>,
+    auth_limits: Mutex<HashMap<String, (i64, u32)>>,
+    account_revocations: Mutex<HashMap<String, watch::Sender<bool>>>,
     credentials: Vec<Credential>,
     credentials_file: Option<PathBuf>,
     credential_mutation: Mutex<()>,
     web_sessions: Mutex<HashMap<String, WebSession>>,
-    nodes: RwLock<HashMap<String, NodeConnection>>,
+    nodes: RwLock<HashMap<(String, String), NodeConnection>>,
     pending: Mutex<HashMap<String, Pending>>,
     events: broadcast::Sender<Value>,
-    native_controllers: Mutex<HashMap<String, String>>,
+    native_controllers: Mutex<HashMap<(String, String), String>>,
     http_slots: tokio::sync::Semaphore,
     ws_slots: Arc<tokio::sync::Semaphore>,
+    account_ws_slots: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
 }
 
 #[derive(Clone)]
@@ -135,40 +152,20 @@ impl Actor {
 
 impl Hub {
     fn open(db_path: PathBuf, credentials: Credentials) -> Result<Self> {
-        let db = Connection::open(db_path)?;
+        let mut db = Connection::open(db_path)?;
         db.busy_timeout(Duration::from_secs(5))?;
-        enrollment::initialize(&db)?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-            CREATE TABLE IF NOT EXISTS nodes (
-              node_id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL DEFAULT '',
-              home_dir TEXT NOT NULL DEFAULT '', metadata TEXT NOT NULL DEFAULT '{}',
-              online INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0,
-              generation INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE IF NOT EXISTS agents (
-              session_id TEXT PRIMARY KEY, node_id TEXT NOT NULL REFERENCES nodes(node_id),
-              name TEXT NOT NULL, cwd TEXT NOT NULL, metadata TEXT NOT NULL,
-              membership TEXT NOT NULL DEFAULT 'joined', task_status TEXT NOT NULL DEFAULT 'unknown',
-              version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-            CREATE INDEX IF NOT EXISTS agents_node ON agents(node_id);
-            CREATE TABLE IF NOT EXISTS messages (
-              seq INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL UNIQUE,
-              sender TEXT NOT NULL REFERENCES agents(session_id), recipient TEXT NOT NULL REFERENCES agents(session_id),
-              envelope TEXT NOT NULL, stage TEXT NOT NULL DEFAULT 'hub_received',
-              created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
-            CREATE INDEX IF NOT EXISTS inbox ON messages(recipient,seq);
-            CREATE TABLE IF NOT EXISTS create_requests (
-              actor TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-              state TEXT NOT NULL, response TEXT, created_at INTEGER NOT NULL,
-              PRIMARY KEY(actor,request_id));
-            CREATE TABLE IF NOT EXISTS audit (
-              seq INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL,
-              actor TEXT NOT NULL, operation TEXT NOT NULL, outcome TEXT NOT NULL);
-            UPDATE nodes SET online=0;")?;
+        db.execute_batch("PRAGMA journal_mode=WAL")?;
+        schema::initialize(&mut db)?;
         if credentials.credentials.is_empty() || credentials.credentials.len() > 256 {
             bail!("credentials must contain 1..256 entries");
         }
         let mut digests = std::collections::HashSet::new();
         for c in &credentials.credentials {
+            crate::accounts::account_id(&c.account_id)?;
+            anyhow::ensure!(
+                crate::accounts::get(&db, &c.account_id)?.is_some(),
+                "credential account does not exist"
+            );
             if c.token_sha256.len() != 64 || !c.token_sha256.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 bail!("credential token_sha256 must be a SHA-256 hex digest");
@@ -186,8 +183,8 @@ impl Hub {
                     .context("node credential needs node_id")?;
                 Uuid::parse_str(id).context("node_id must be a persistent UUID")?;
                 db.execute(
-                    "INSERT INTO nodes(node_id,name) VALUES(?1,?2) ON CONFLICT(node_id) DO NOTHING",
-                    params![id, c.name],
+                    "INSERT INTO nodes(account_id,node_id,name) VALUES(?1,?2,?3) ON CONFLICT(account_id,node_id) DO NOTHING",
+                    params![c.account_id, id, c.name],
                 )?;
             }
         }
@@ -196,6 +193,8 @@ impl Hub {
             db: Mutex::new(db),
             public_url: None,
             enrollment_limits: Mutex::new(HashMap::new()),
+            auth_limits: Mutex::new(HashMap::new()),
+            account_revocations: Mutex::new(HashMap::new()),
             credentials: credentials.credentials,
             credentials_file: None,
             credential_mutation: Mutex::new(()),
@@ -206,6 +205,7 @@ impl Hub {
             native_controllers: Mutex::new(HashMap::new()),
             http_slots: tokio::sync::Semaphore::new(64),
             ws_slots: Arc::new(tokio::sync::Semaphore::new(128)),
+            account_ws_slots: Mutex::new(HashMap::new()),
         })
     }
 
@@ -246,17 +246,34 @@ impl Hub {
                         == 0
             })
             .cloned()?;
+        let db = self.db.lock().ok()?;
+        crate::accounts::enabled(&db, &credential.account_id)?;
         if credential.role == "node" {
             let id = credential.node_id.as_deref()?;
             Uuid::parse_str(id).ok()?;
-            self.db
-                .lock()
-                .ok()?
-                .execute(
-                    "INSERT INTO nodes(node_id,name) VALUES(?1,?2) ON CONFLICT(node_id) DO NOTHING",
-                    params![id, credential.name],
+            let exists: bool = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM nodes WHERE account_id=?1 AND node_id=?2)",
+                    params![credential.account_id, id],
+                    |row| row.get(0),
                 )
                 .ok()?;
+            if !exists {
+                let count: i64 = db
+                    .query_row(
+                        "SELECT count(*) FROM nodes WHERE account_id=?1",
+                        params![credential.account_id],
+                        |row| row.get(0),
+                    )
+                    .ok()?;
+                if count >= crate::accounts::MAX_ACCOUNT_NODES as i64 {
+                    return None;
+                }
+            }
+            db.execute(
+                "INSERT INTO nodes(account_id,node_id,name) VALUES(?1,?2,?3) ON CONFLICT(account_id,node_id) DO NOTHING",
+                params![credential.account_id, id, credential.name],
+            ).ok()?;
         } else if credential.role != "client" {
             return None;
         }
@@ -265,26 +282,51 @@ impl Hub {
 
     fn authenticate_web(&self, headers: &HeaderMap) -> Option<Credential> {
         let id = web_session_id(headers)?;
-        let digest = {
+        let session = {
             let mut sessions = self.web_sessions.lock().ok()?;
-            let session = sessions.get(&id)?;
+            let session = sessions.get(&id)?.clone();
             if session.expires_at <= now() {
                 sessions.remove(&id);
                 return None;
             }
-            session.credential_sha256.clone()
+            session
         };
-        self.credential_for_digest(&digest)
-            .filter(|credential| credential.role == "client")
+        let account = {
+            let db = self.db.lock().ok()?;
+            crate::accounts::get(&db, &session.account_id)
+                .ok()
+                .flatten()
+                .filter(|account| {
+                    !account.disabled && account.auth_version == session.auth_version
+                })?
+        };
+        if let Some(digest) = session.credential_sha256 {
+            self.credential_for_digest(&digest).filter(|credential| {
+                credential.role == "client" && credential.account_id == account.id
+            })
+        } else {
+            Some(account_web::credential(account))
+        }
     }
 
     fn create_web_session(&self, credential: &Credential) -> Result<(String, i64)> {
+        let account = {
+            let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+            crate::accounts::enabled(&db, &credential.account_id)
+                .context("account disabled or missing")?
+        };
         let mut sessions = self
             .web_sessions
             .lock()
             .map_err(|_| anyhow!("web session lock"))?;
         sessions.retain(|_, session| session.expires_at > now());
-        if sessions.len() >= MAX_WEB_SESSIONS {
+        if sessions.len() >= MAX_WEB_SESSIONS
+            || sessions
+                .values()
+                .filter(|session| session.account_id == account.id)
+                .count()
+                >= crate::accounts::MAX_ACCOUNT_SESSIONS
+        {
             bail!("too many active web sessions");
         }
         let id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -292,19 +334,63 @@ impl Hub {
         sessions.insert(
             id.clone(),
             WebSession {
-                credential_sha256: credential.token_sha256.clone(),
+                credential_sha256: (!credential.token_sha256.is_empty())
+                    .then(|| credential.token_sha256.clone()),
+                account_id: account.id,
+                auth_version: account.auth_version,
                 expires_at,
             },
         );
         Ok((id, expires_at))
     }
 
+    fn revoke_account_sessions(&self, account: &str) {
+        if let Ok(mut sessions) = self.web_sessions.lock() {
+            sessions.retain(|_, session| session.account_id != account);
+        }
+    }
+
+    fn revoke_account_connections(&self, account: &str, disabled: bool) {
+        let mut connections = self
+            .account_revocations
+            .lock()
+            .expect("account revocation lock");
+        connections
+            .entry(account.to_owned())
+            .or_insert_with(|| watch::channel(false).0)
+            .send(disabled)
+            .ok();
+    }
+
+    fn account_revocation(&self, account: &str) -> watch::Receiver<bool> {
+        self.account_revocations
+            .lock()
+            .expect("account revocation lock")
+            .entry(account.to_owned())
+            .or_insert_with(|| watch::channel(false).0)
+            .subscribe()
+    }
+
+    fn account_websocket_slots(&self, account: &str) -> Arc<tokio::sync::Semaphore> {
+        self.account_ws_slots
+            .lock()
+            .expect("account websocket lock")
+            .entry(account.to_owned())
+            .or_insert_with(|| {
+                Arc::new(tokio::sync::Semaphore::new(
+                    crate::accounts::MAX_ACCOUNT_WEBSOCKETS,
+                ))
+            })
+            .clone()
+    }
+
     fn audit(&self, actor: &Actor, method: &str, success: bool) {
         if let Ok(db) = self.db.lock() {
             let method: String = method.chars().take(128).collect();
             let _ = db.execute(
-                "INSERT INTO audit(created_at,actor,operation,outcome) VALUES(?1,?2,?3,?4)",
+                "INSERT INTO audit(account_id,created_at,actor,operation,outcome) VALUES(?1,?2,?3,?4,?5)",
                 params![
+                    actor.credential.account_id,
                     now(),
                     actor.audit_id(),
                     method,
@@ -314,11 +400,21 @@ impl Hub {
         }
     }
 
+    fn valid_account(&self, account: &str) -> Result<()> {
+        let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
+        crate::accounts::enabled(&db, account).context("account is disabled or missing")?;
+        Ok(())
+    }
+
     async fn valid_generation(&self, actor: &Actor) -> Result<()> {
+        self.valid_account(&actor.credential.account_id)?;
         if actor.credential.role == "node" {
             let nodes = self.nodes.read().await;
             let current = nodes
-                .get(actor.node_id()?)
+                .get(&(
+                    actor.credential.account_id.clone(),
+                    actor.node_id()?.to_owned(),
+                ))
                 .context("node connection is offline")?;
             if Some(current.generation) != actor.generation {
                 bail!("stale node connection generation");
@@ -332,8 +428,8 @@ impl Hub {
         let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
         let owner: Option<(String, String)> = db
             .query_row(
-                "SELECT node_id,membership FROM agents WHERE session_id=?1",
-                [session],
+                "SELECT node_id,membership FROM agents WHERE account_id=?1 AND session_id=?2",
+                params![actor.credential.account_id, session],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
@@ -354,20 +450,20 @@ impl Hub {
         }
     }
 
-    fn nodes_value(&self) -> Result<Value> {
+    fn nodes_value(&self, account: &str) -> Result<Value> {
         let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
-        let mut stmt = db.prepare("SELECT node_id,name,hostname,home_dir,metadata,online,last_seen,generation FROM nodes ORDER BY name,node_id")?;
-        let rows = stmt.query_map([],|r| {
+        let mut stmt = db.prepare("SELECT node_id,name,hostname,home_dir,metadata,online,last_seen,generation FROM nodes WHERE account_id=?1 ORDER BY name,node_id")?;
+        let rows = stmt.query_map([account],|r| {
             let metadata: String=r.get(4)?;
             Ok(json!({"node_id":r.get::<_,String>(0)?,"node_name":r.get::<_,String>(1)?,"hostname":r.get::<_,String>(2)?,"home_dir":r.get::<_,String>(3)?,"capabilities":serde_json::from_str::<Value>(&metadata).unwrap_or(Value::Null),"connection_status":if r.get::<_,bool>(5)? {"online"} else {"offline"},"last_seen_at":r.get::<_,i64>(6)?,"generation":r.get::<_,i64>(7)?}))
         })?;
         Ok(Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?))
     }
 
-    fn agents_value(&self) -> Result<Vec<Value>> {
+    fn agents_value(&self, account: &str) -> Result<Vec<Value>> {
         let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
-        let mut stmt = db.prepare("SELECT a.session_id,a.node_id,a.name,a.cwd,a.metadata,a.membership,a.task_status,a.version,a.created_at,a.updated_at,n.name,n.hostname,n.home_dir,n.online,n.last_seen FROM agents a JOIN nodes n ON n.node_id=a.node_id ORDER BY a.updated_at DESC,a.session_id")?;
-        let rows = stmt.query_map([], |r| {
+        let mut stmt = db.prepare("SELECT a.session_id,a.node_id,a.name,a.cwd,a.metadata,a.membership,a.task_status,a.version,a.created_at,a.updated_at,n.name,n.hostname,n.home_dir,n.online,n.last_seen FROM agents a JOIN nodes n ON n.account_id=a.account_id AND n.node_id=a.node_id WHERE a.account_id=?1 ORDER BY a.updated_at DESC,a.session_id")?;
+        let rows = stmt.query_map([account], |r| {
             let metadata: String = r.get(4)?;
             let mut value = serde_json::from_str::<Value>(&metadata).unwrap_or(json!({}));
             let obj = value.as_object_mut().expect("agent metadata is an object");
@@ -401,8 +497,8 @@ impl Hub {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    fn resolve_agent(&self, query: &str) -> Result<Value> {
-        let agents = self.agents_value()?;
+    fn resolve_agent(&self, account: &str, query: &str) -> Result<Value> {
+        let agents = self.agents_value(account)?;
         if let Some(found) = agents.iter().find(|a| a["session_id"] == query) {
             return Ok(found.clone());
         }
@@ -425,8 +521,8 @@ impl Hub {
         Ok(matches[0].clone())
     }
 
-    fn resolve_node(&self, query: &str) -> Result<String> {
-        let nodes = self.nodes_value()?;
+    fn resolve_node(&self, account: &str, query: &str) -> Result<String> {
+        let nodes = self.nodes_value(account)?;
         let all = nodes.as_array().context("nodes")?;
         if let Some(n) = all.iter().find(|n| n["node_id"] == query) {
             return Ok(required(n, "node_id")?.to_owned());
@@ -438,12 +534,18 @@ impl Hub {
         Ok(required(found[0], "node_id")?.to_owned())
     }
 
-    async fn node_call(&self, node_id: &str, method: &str, params: Value) -> Result<Value> {
+    async fn node_call(
+        &self,
+        account: &str,
+        node_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
         let connection = self
             .nodes
             .read()
             .await
-            .get(node_id)
+            .get(&(account.to_owned(), node_id.to_owned()))
             .cloned()
             .context("destination node is offline")?;
         let id = format!("hub:{}", Uuid::new_v4());
@@ -456,6 +558,7 @@ impl Hub {
             pending.insert(
                 id.clone(),
                 Pending {
+                    account_id: account.to_owned(),
                     node_id: node_id.to_owned(),
                     generation: connection.generation,
                     tx,
@@ -508,8 +611,8 @@ impl Hub {
         let tx = db.transaction()?;
         let owner: Option<String> = tx
             .query_row(
-                "SELECT node_id FROM agents WHERE session_id=?1",
-                [id],
+                "SELECT node_id FROM agents WHERE account_id=?1 AND session_id=?2",
+                params![actor.credential.account_id, id],
                 |r| r.get(0),
             )
             .optional()?;
@@ -518,8 +621,8 @@ impl Hub {
         }
         if owner.is_none() {
             let count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM agents WHERE node_id=?1",
-                [node],
+                "SELECT COUNT(*) FROM agents WHERE account_id=?1 AND node_id=?2",
+                params![actor.credential.account_id, node],
                 |r| r.get(0),
             )?;
             if count >= 1000 {
@@ -533,8 +636,8 @@ impl Hub {
         if state_only {
             let membership: Option<String> = tx
                 .query_row(
-                    "SELECT membership FROM agents WHERE session_id=?1",
-                    [id],
+                    "SELECT membership FROM agents WHERE account_id=?1 AND session_id=?2",
+                    params![actor.credential.account_id, id],
                     |r| r.get(0),
                 )
                 .optional()?;
@@ -551,14 +654,14 @@ impl Hub {
         if !matches!(membership, "joined" | "left" | "archived" | "inactive") {
             bail!("invalid membership status");
         }
-        tx.execute("INSERT INTO agents(session_id,node_id,name,cwd,metadata,membership,task_status,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
-            ON CONFLICT(session_id) DO UPDATE SET name=excluded.name,cwd=excluded.cwd,metadata=excluded.metadata,membership=excluded.membership,task_status=excluded.task_status,version=agents.version+1,updated_at=excluded.updated_at",params![id,node,name,cwd,agent.to_string(),membership,status,agent["created_at"].as_i64().unwrap_or_else(now),now()])?;
+        tx.execute("INSERT INTO agents(account_id,session_id,node_id,name,cwd,metadata,membership,task_status,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+            ON CONFLICT(account_id,session_id) DO UPDATE SET name=excluded.name,cwd=excluded.cwd,metadata=excluded.metadata,membership=excluded.membership,task_status=excluded.task_status,version=agents.version+1,updated_at=excluded.updated_at",params![actor.credential.account_id,id,node,name,cwd,agent.to_string(),membership,status,agent["created_at"].as_i64().unwrap_or_else(now),now()])?;
         tx.commit()?;
         drop(db);
-        let agent = self.resolve_agent(id)?;
+        let agent = self.resolve_agent(&actor.credential.account_id, id)?;
         let _ = self
             .events
-            .send(json!({"method":"mesh.agent_updated","params":{"agent":agent}}));
+            .send(json!({"account_id":actor.credential.account_id,"method":"mesh.agent_updated","params":{"agent":agent}}));
         Ok(agent)
     }
 
@@ -568,7 +671,10 @@ impl Hub {
         if p.get("sender_session_id").is_some_and(|v| v != sender) {
             bail!("sender_session_id cannot override authenticated caller");
         }
-        let recipient = self.resolve_agent(required(p, "recipient_session_id")?)?;
+        let recipient = self.resolve_agent(
+            &actor.credential.account_id,
+            required(p, "recipient_session_id")?,
+        )?;
         if recipient["membership_status"] != "joined" {
             bail!("recipient has left the cluster");
         }
@@ -611,8 +717,8 @@ impl Hub {
         let tx = db.transaction()?;
         let existing: Option<(String, String, String)> = tx
             .query_row(
-                "SELECT sender,recipient,envelope FROM messages WHERE message_id=?1",
-                [&id],
+                "SELECT sender,recipient,envelope FROM messages WHERE account_id=?1 AND message_id=?2",
+                params![actor.credential.account_id, id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
@@ -629,19 +735,19 @@ impl Hub {
             return Ok(json!({"message":envelope,"duplicate":true}));
         }
         let count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM messages WHERE sender=?1 AND created_at>?2",
-            params![sender, now() - 60],
+            "SELECT COUNT(*) FROM messages WHERE account_id=?1 AND sender=?2 AND created_at>?3",
+            params![actor.credential.account_id, sender, now() - 60],
             |r| r.get(0),
         )?;
         if count >= 60 {
             bail!("per-session message rate limit exceeded");
         }
-        let queued:i64=tx.query_row("SELECT COUNT(*) FROM messages WHERE recipient=?1 AND stage!='processed' AND expires_at>?2",params![recipient,now()],|r|r.get(0))?;
+        let queued:i64=tx.query_row("SELECT COUNT(*) FROM messages WHERE account_id=?1 AND recipient=?2 AND stage!='processed' AND expires_at>?3",params![actor.credential.account_id,recipient,now()],|r|r.get(0))?;
         if queued >= 1000 {
             bail!("recipient inbox capacity reached");
         }
         let envelope = json!({"message_id":id,"correlation_id":p.get("correlation_id").cloned().unwrap_or(json!(id)),"sender_session_id":sender,"recipient_session_id":recipient,"message_type":message_type,"reply_to":p.get("reply_to").cloned().unwrap_or(Value::Null),"content":content,"delivery_mode":mode,"delegation_depth":depth,"created_at":now(),"expires_at":now()+ttl as i64});
-        tx.execute("INSERT INTO messages(message_id,sender,recipient,envelope,created_at,expires_at) VALUES(?1,?2,?3,?4,?5,?6)",params![id,sender,recipient,envelope.to_string(),now(),now()+ttl as i64])?;
+        tx.execute("INSERT INTO messages(account_id,message_id,sender,recipient,envelope,created_at,expires_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![actor.credential.account_id,id,sender,recipient,envelope.to_string(),now(),now()+ttl as i64])?;
         tx.commit()?;
         Ok(json!({"message":envelope,"stage":"hub_received","duplicate":false}))
     }
@@ -653,8 +759,8 @@ impl Hub {
         let after = p["after_sequence"].as_i64().unwrap_or(0);
         let limit = p["limit"].as_u64().unwrap_or(100).clamp(1, 100);
         let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
-        let mut stmt=db.prepare("SELECT seq,envelope,stage FROM messages WHERE recipient=?1 AND seq>?2 AND expires_at>?3 AND (?4 OR stage!='processed') ORDER BY seq LIMIT ?5")?;
-        let rows=stmt.query_map(params![session,after,now(),include_processed,limit as i64],|r|{
+        let mut stmt=db.prepare("SELECT seq,envelope,stage FROM messages WHERE account_id=?1 AND recipient=?2 AND seq>?3 AND expires_at>?4 AND (?5 OR stage!='processed') ORDER BY seq LIMIT ?6")?;
+        let rows=stmt.query_map(params![actor.credential.account_id,session,after,now(),include_processed,limit as i64],|r|{
             let envelope:String=r.get(1)?;
             Ok(json!({"sequence":r.get::<_,i64>(0)?,"message":serde_json::from_str::<Value>(&envelope).unwrap_or(Value::Null),"stage":r.get::<_,String>(2)?}))
         })?;
@@ -670,49 +776,59 @@ impl Hub {
             bail!("invalid delivery stage");
         }
         let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
-        let changed=db.execute("UPDATE messages SET stage=CASE WHEN stage='processed' THEN 'processed' ELSE ?1 END WHERE message_id=?2 AND recipient=?3",params![stage,id,session])?;
+        let changed=db.execute("UPDATE messages SET stage=CASE WHEN stage='processed' THEN 'processed' ELSE ?1 END WHERE account_id=?2 AND message_id=?3 AND recipient=?4",params![stage,actor.credential.account_id,id,session])?;
         if changed == 0 {
             bail!("message not in authenticated recipient inbox");
         }
         Ok(json!({"message_id":id,"stage":stage}))
     }
 
-    async fn revoke_node_connection(&self, node: &str) {
-        let connection = self.nodes.write().await.remove(node);
+    async fn revoke_node_connection(&self, account: &str, node: &str) {
+        let connection = self
+            .nodes
+            .write()
+            .await
+            .remove(&(account.to_owned(), node.to_owned()));
         if let Some(connection) = connection {
             let _ = connection.revoke.send(true);
             if let Ok(db) = self.db.lock() {
-                let _ = db.execute("UPDATE nodes SET online=0 WHERE node_id=?1", [node]);
+                let _ = db.execute(
+                    "UPDATE nodes SET online=0 WHERE account_id=?1 AND node_id=?2",
+                    params![account, node],
+                );
             }
-            let _ = self
-                .events
-                .send(json!({"method":"mesh.node_offline","params":{"node_id":node}}));
+            let _ = self.events.send(json!({"account_id":account,"method":"mesh.node_offline","params":{"node_id":node}}));
         }
         self.pending
             .lock()
             .expect("pending lock")
-            .retain(|_, pending| pending.node_id != node);
+            .retain(|_, pending| pending.account_id != account || pending.node_id != node);
     }
 
     async fn delete_agent(&self, actor: &Actor, p: &Value) -> Result<Value> {
         actor.client()?;
         let id = required(p, "session_id")?;
         Uuid::parse_str(id).context("session_id must be a native UUID")?;
-        let agent = self.resolve_agent(id)?;
+        let agent = self.resolve_agent(&actor.credential.account_id, id)?;
         anyhow::ensure!(
             agent["membership_status"] == "joined",
             "Agent is not joined"
         );
         let node = required(&agent, "node_id")?.to_owned();
-        self.node_call(&node, "node.leave", json!({"session_id":id}))
-            .await
-            .context("Node must be online to remove an Agent without allowing it to rejoin")?;
+        self.node_call(
+            &actor.credential.account_id,
+            &node,
+            "node.leave",
+            json!({"session_id":id}),
+        )
+        .await
+        .context("Node must be online to remove an Agent without allowing it to rejoin")?;
         self.db
             .lock()
             .map_err(|_| anyhow!("database lock"))?
             .execute(
-                "UPDATE agents SET membership='left',version=version+1,updated_at=?1 WHERE session_id=?2 AND membership='joined'",
-                params![now(), id],
+                "UPDATE agents SET membership='left',version=version+1,updated_at=?1 WHERE account_id=?2 AND session_id=?3 AND membership='joined'",
+                params![now(), actor.credential.account_id, id],
             )?;
         Ok(json!({"session_id":id,"membership_status":"left"}))
     }
@@ -721,7 +837,9 @@ impl Hub {
         actor.client()?;
         let node = required(p, "node_id")?;
         Uuid::parse_str(node).context("node_id must be a persistent UUID")?;
-        self.revoke_node_connection(node).await;
+        self.resolve_node(&actor.credential.account_id, node)?;
+        self.revoke_node_connection(&actor.credential.account_id, node)
+            .await;
         let result = (|| -> Result<Value> {
             let _mutation = self
                 .credential_mutation
@@ -731,28 +849,39 @@ impl Hub {
                 .credentials_file
                 .as_ref()
                 .context("Hub credentials file is unavailable")?;
-            let revoked = crate::credentials::revoke_node(credentials, node)?;
+            let revoked =
+                crate::credentials::revoke_node(credentials, &actor.credential.account_id, node)?;
             let mut db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
             let tx = db.transaction()?;
             let existed: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM nodes WHERE node_id=?1)",
-                [node],
+                "SELECT EXISTS(SELECT 1 FROM nodes WHERE account_id=?1 AND node_id=?2)",
+                params![actor.credential.account_id, node],
                 |row| row.get(0),
             )?;
             anyhow::ensure!(revoked || existed, "Node is not registered");
-            tx.execute("DELETE FROM enrollments WHERE node_id=?1", [node])?;
             tx.execute(
-                "DELETE FROM messages WHERE sender IN (SELECT session_id FROM agents WHERE node_id=?1) OR recipient IN (SELECT session_id FROM agents WHERE node_id=?1)",
-                [node],
+                "DELETE FROM enrollments WHERE account_id=?1 AND node_id=?2",
+                params![actor.credential.account_id, node],
             )?;
-            let removed_agents = tx.execute("DELETE FROM agents WHERE node_id=?1", [node])?;
-            tx.execute("DELETE FROM nodes WHERE node_id=?1", [node])?;
+            tx.execute(
+                "DELETE FROM messages WHERE account_id=?1 AND (sender IN (SELECT session_id FROM agents WHERE account_id=?2 AND node_id=?3) OR recipient IN (SELECT session_id FROM agents WHERE account_id=?4 AND node_id=?5))",
+                params![actor.credential.account_id, actor.credential.account_id, node, actor.credential.account_id, node],
+            )?;
+            let removed_agents = tx.execute(
+                "DELETE FROM agents WHERE account_id=?1 AND node_id=?2",
+                params![actor.credential.account_id, node],
+            )?;
+            tx.execute(
+                "DELETE FROM nodes WHERE account_id=?1 AND node_id=?2",
+                params![actor.credential.account_id, node],
+            )?;
             tx.commit()?;
             Ok(
                 json!({"node_id":node,"credential_revoked":revoked,"removed_agents":removed_agents,"deleted":true}),
             )
         })();
-        self.revoke_node_connection(node).await;
+        self.revoke_node_connection(&actor.credential.account_id, node)
+            .await;
         result
     }
 
@@ -780,7 +909,7 @@ impl Hub {
                 }
                 let capabilities = p.get("capabilities").cloned().unwrap_or(json!({}));
                 let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
-                db.execute("UPDATE nodes SET name=?1,hostname=?2,home_dir=?3,metadata=?4,online=1,last_seen=?5 WHERE node_id=?6",params![name,hostname,home,capabilities.to_string(),now(),node])?;
+                db.execute("UPDATE nodes SET name=?1,hostname=?2,home_dir=?3,metadata=?4,online=1,last_seen=?5 WHERE account_id=?6 AND node_id=?7",params![name,hostname,home,capabilities.to_string(),now(),actor.credential.account_id,node])?;
                 Ok(
                     json!({"protocol_version":1,"node_id":node,"generation":actor.generation,"time":now(),"heartbeat_interval_seconds":10,"capabilities":["messages","native_rpc","fencing","durable_inbox"]}),
                 )
@@ -791,11 +920,11 @@ impl Hub {
                     .lock()
                     .map_err(|_| anyhow!("database lock"))?
                     .execute(
-                        "UPDATE nodes SET last_seen=?1,online=1 WHERE node_id=?2",
-                        params![now(), node],
+                        "UPDATE nodes SET last_seen=?1,online=1 WHERE account_id=?2 AND node_id=?3",
+                        params![now(), actor.credential.account_id, node],
                     )?;
                 if p["memory"].is_object() {
-                    self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE nodes SET metadata=json_set(metadata,'$.memory',json(?1)) WHERE node_id=?2",params![p["memory"].to_string(),node])?;
+                    self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE nodes SET metadata=json_set(metadata,'$.memory',json(?1)) WHERE account_id=?2 AND node_id=?3",params![p["memory"].to_string(),actor.credential.account_id,node])?;
                 }
                 Ok(json!({"time":now()}))
             }
@@ -803,14 +932,14 @@ impl Hub {
             "mesh.leave" => {
                 let id = required(&p, "session_id")?;
                 self.owned_session(actor, id)?;
-                self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE agents SET membership='left',version=version+1,updated_at=?1 WHERE session_id=?2",params![now(),id])?;
+                self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE agents SET membership='left',version=version+1,updated_at=?1 WHERE account_id=?2 AND session_id=?3",params![now(),actor.credential.account_id,id])?;
                 Ok(json!({"session_id":id,"membership_status":"left"}))
             }
-            "mesh.list_nodes" => self.nodes_value(),
+            "mesh.list_nodes" => self.nodes_value(&actor.credential.account_id),
             "mesh.delete_agent" => self.delete_agent(actor, &p).await,
             "mesh.delete_node" => self.delete_node(actor, &p).await,
             "mesh.list_agents" => {
-                let all = self.agents_value()?;
+                let all = self.agents_value(&actor.credential.account_id)?;
                 let query = p["search"].as_str().unwrap_or("").to_lowercase();
                 let include_left = p["include_left"].as_bool().unwrap_or(false);
                 let filtered: Vec<_> = all
@@ -834,6 +963,7 @@ impl Hub {
                 )
             }
             "mesh.get_agent" => self.resolve_agent(
+                &actor.credential.account_id,
                 p["target_session_id"]
                     .as_str()
                     .or_else(|| p["session_id"].as_str())
@@ -842,17 +972,23 @@ impl Hub {
             "mesh.whoami" => {
                 let id = required(&p, "session_id")?;
                 self.owned_session(actor, id)?;
-                self.resolve_agent(id)
+                self.resolve_agent(&actor.credential.account_id, id)
             }
             "mesh.get_status" => Ok(
-                json!({"protocol_version":1,"nodes":self.nodes_value()?,"agent_count":self.agents_value()?.len()}),
+                json!({"protocol_version":1,"nodes":self.nodes_value(&actor.credential.account_id)?,"agent_count":self.agents_value(&actor.credential.account_id)?.len()}),
             ),
             "mesh.artifact_get" => {
                 actor.client()?;
-                let destination = self.resolve_node(required(&p, "node_id")?)?;
+                let destination =
+                    self.resolve_node(&actor.credential.account_id, required(&p, "node_id")?)?;
                 let name = required(&p, "name")?;
-                self.node_call(&destination, "node.artifact_get", json!({"name":name}))
-                    .await
+                self.node_call(
+                    &actor.credential.account_id,
+                    &destination,
+                    "node.artifact_get",
+                    json!({"name":name}),
+                )
+                .await
             }
             "mesh.send_message" => {
                 let result = self.send_message(actor, &p)?;
@@ -870,12 +1006,13 @@ impl Hub {
                         bail!("maximum Agent creation delegation depth exceeded");
                     }
                     ancestor = self
-                        .resolve_agent(&id)?
+                        .resolve_agent(&actor.credential.account_id, &id)?
                         .get("created_by")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
                 }
-                let node = self.resolve_node(required(&p, "node_id")?)?;
+                let node =
+                    self.resolve_node(&actor.credential.account_id, required(&p, "node_id")?)?;
                 let request_id = required(&p, "request_id")?;
                 if request_id.len() > 128 || request_id.is_empty() {
                     bail!("invalid request_id");
@@ -885,7 +1022,7 @@ impl Hub {
                 {
                     let mut db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
                     let tx = db.transaction()?;
-                    let existing:Option<(String,String,Option<String>)>=tx.query_row("SELECT fingerprint,state,response FROM create_requests WHERE actor=?1 AND request_id=?2",params![actor.audit_id(),request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+                    let existing:Option<(String,String,Option<String>)>=tx.query_row("SELECT fingerprint,state,response FROM create_requests WHERE account_id=?1 AND actor=?2 AND request_id=?3",params![actor.credential.account_id,actor.audit_id(),request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
                     if let Some((old, state, response)) = existing {
                         if old != fingerprint {
                             bail!("idempotency request_id reused with different parameters");
@@ -899,14 +1036,14 @@ impl Hub {
                         duplicate_pending = true;
                     } else {
                         let count: i64 = tx.query_row(
-                            "SELECT COUNT(*) FROM create_requests WHERE actor=?1 AND created_at>?2",
-                            params![actor.audit_id(), now() - 3600],
+                            "SELECT COUNT(*) FROM create_requests WHERE account_id=?1 AND actor=?2 AND created_at>?3",
+                            params![actor.credential.account_id, actor.audit_id(), now() - 3600],
                             |r| r.get(0),
                         )?;
                         if count >= 20 {
                             bail!("per-actor hourly create limit reached");
                         }
-                        tx.execute("INSERT INTO create_requests(actor,request_id,fingerprint,state,created_at) VALUES(?1,?2,?3,'pending',?4)",params![actor.audit_id(),request_id,fingerprint,now()])?;
+                        tx.execute("INSERT INTO create_requests(account_id,actor,request_id,fingerprint,state,created_at) VALUES(?1,?2,?3,?4,'pending',?5)",params![actor.credential.account_id,actor.audit_id(),request_id,fingerprint,now()])?;
                     }
                     tx.commit()?;
                 }
@@ -914,18 +1051,30 @@ impl Hub {
                 forwarded["created_by"] = json!(caller);
                 forwarded["request_id"] = json!(format!("{}:{}", actor.audit_id(), request_id));
                 forwarded["reconcile"] = json!(duplicate_pending);
-                let response = self.node_call(&node, "node.create", forwarded).await?;
-                self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE create_requests SET state='complete',response=?1 WHERE actor=?2 AND request_id=?3",params![response.to_string(),actor.audit_id(),request_id])?;
+                let response = self
+                    .node_call(
+                        &actor.credential.account_id,
+                        &node,
+                        "node.create",
+                        forwarded,
+                    )
+                    .await?;
+                self.db.lock().map_err(|_|anyhow!("database lock"))?.execute("UPDATE create_requests SET state='complete',response=?1 WHERE account_id=?2 AND actor=?3 AND request_id=?4",params![response.to_string(),actor.credential.account_id,actor.audit_id(),request_id])?;
                 Ok(response)
             }
             "mesh.join_agent" => {
                 actor.client()?;
-                let node = self.resolve_node(required(&p, "node_id")?)?;
-                self.node_call(&node, "node.join", p).await
+                let node =
+                    self.resolve_node(&actor.credential.account_id, required(&p, "node_id")?)?;
+                self.node_call(&actor.credential.account_id, &node, "node.join", p)
+                    .await
             }
             "mesh.rename_agent" => {
                 self.caller(actor, &p)?;
-                let agent = self.resolve_agent(required(&p, "target_session_id")?)?;
+                let agent = self.resolve_agent(
+                    &actor.credential.account_id,
+                    required(&p, "target_session_id")?,
+                )?;
                 if let Some(expected) = p["expected_version"].as_i64()
                     && agent["version"].as_i64() != Some(expected)
                 {
@@ -934,15 +1083,24 @@ impl Hub {
                 let mut forwarded = p;
                 forwarded["target_session_id"] = agent["session_id"].clone();
                 forwarded["expected_name"] = agent["name"].clone();
-                self.node_call(required(&agent, "node_id")?, "node.rename", forwarded)
-                    .await
+                self.node_call(
+                    &actor.credential.account_id,
+                    required(&agent, "node_id")?,
+                    "node.rename",
+                    forwarded,
+                )
+                .await
             }
             "mesh.native" => {
                 actor.client()?;
                 let node = if let Some(id) = p["target_session_id"].as_str() {
-                    required(&self.resolve_agent(id)?, "node_id")?.to_owned()
+                    required(
+                        &self.resolve_agent(&actor.credential.account_id, id)?,
+                        "node_id",
+                    )?
+                    .to_owned()
                 } else {
-                    self.resolve_node(required(&p, "node_id")?)?
+                    self.resolve_node(&actor.credential.account_id, required(&p, "node_id")?)?
                 };
                 let request = p.get("request").context("native request required")?;
                 authorize_routed_native_request(actor, request)?;
@@ -951,12 +1109,13 @@ impl Hub {
                         .native_controllers
                         .lock()
                         .map_err(|_| anyhow!("controller lock"))?;
-                    if let Some(owner) = controllers.get(&node) {
+                    let key = (actor.credential.account_id.clone(), node.clone());
+                    if let Some(owner) = controllers.get(&key) {
                         if actor.controller.as_ref() != Some(owner) {
                             bail!("native destination already has an attached controller");
                         }
                     } else if let Some(owner) = &actor.controller {
-                        controllers.insert(node.clone(), owner.clone());
+                        controllers.insert(key, owner.clone());
                     }
                 }
                 if request.get("method").is_none()
@@ -964,7 +1123,12 @@ impl Hub {
                     && (request.get("result").is_some() || request.get("error").is_some())
                 {
                     return self
-                        .node_call(&node, "node.native", json!({"request":request}))
+                        .node_call(
+                            &actor.credential.account_id,
+                            &node,
+                            "node.native",
+                            json!({"request":request}),
+                        )
                         .await;
                 }
                 let method = required(request, "method")?;
@@ -973,7 +1137,12 @@ impl Hub {
                         .get("params")
                         .context("Mesh control params required")?;
                     return self
-                        .node_call(&node, "node.mesh_control", params.clone())
+                        .node_call(
+                            &actor.credential.account_id,
+                            &node,
+                            "node.mesh_control",
+                            params.clone(),
+                        )
                         .await;
                 }
                 // No arbitrary command runner, deletion, configuration/credential writes or permission mutations via Hub.
@@ -1008,6 +1177,7 @@ impl Hub {
                     bail!("native method not allowed by router: {method}");
                 }
                 self.node_call(
+                    &actor.credential.account_id,
                     &node,
                     "node.native",
                     json!({"request":request,"enroll_new":actor.controller.is_some()}),
@@ -1018,7 +1188,7 @@ impl Hub {
                 let node = actor.node_id()?;
                 let event = p.get("event").context("native event required")?;
                 if let Some(thread) = crate::native_thread::event_thread(event) {
-                    let agent = self.resolve_agent(thread)?;
+                    let agent = self.resolve_agent(&actor.credential.account_id, thread)?;
                     if agent["node_id"] != node
                         || !matches!(
                             agent["membership_status"].as_str(),
@@ -1033,7 +1203,7 @@ impl Hub {
                     bail!("unscoped native event cannot be broadcast to the cluster");
                 }
                 let _ = self.events.send(
-                    json!({"method":"mesh.node_event","params":{"node_id":node,"event":event}}),
+                    json!({"account_id":actor.credential.account_id,"method":"mesh.node_event","params":{"node_id":node,"event":event}}),
                 );
                 Ok(Value::Null)
             }
@@ -1058,24 +1228,22 @@ impl Hub {
         }
     }
 
-    async fn disconnect(&self, node: &str, generation: i64) {
+    async fn disconnect(&self, account: &str, node: &str, generation: i64) {
+        let key = (account.to_owned(), node.to_owned());
         let mut nodes = self.nodes.write().await;
-        if nodes.get(node).is_some_and(|n| n.generation == generation) {
-            nodes.remove(node);
+        if nodes.get(&key).is_some_and(|n| n.generation == generation) {
+            nodes.remove(&key);
             if let Ok(db) = self.db.lock() {
                 let _ = db.execute(
-                    "UPDATE nodes SET online=0 WHERE node_id=?1 AND generation=?2",
-                    params![node, generation],
+                    "UPDATE nodes SET online=0 WHERE account_id=?1 AND node_id=?2 AND generation=?3",
+                    params![account, node, generation],
                 );
             }
-            let _ = self
-                .events
-                .send(json!({"method":"mesh.node_offline","params":{"node_id":node}}));
+            let _ = self.events.send(json!({"account_id":account,"method":"mesh.node_offline","params":{"node_id":node}}));
         }
-        self.pending
-            .lock()
-            .expect("pending lock")
-            .retain(|_, p| p.node_id != node || p.generation != generation);
+        self.pending.lock().expect("pending lock").retain(|_, p| {
+            p.account_id != account || p.node_id != node || p.generation != generation
+        });
     }
 
     async fn maintenance(self: Arc<Self>) {
@@ -1087,32 +1255,34 @@ impl Hub {
                     Ok(db) => db,
                     Err(_) => return,
                 };
-                let stale = (|| -> rusqlite::Result<Vec<(String, i64)>> {
+                let stale = (|| -> rusqlite::Result<Vec<(String, String, i64)>> {
                     let mut s = db.prepare(
-                        "SELECT node_id,generation FROM nodes WHERE online=1 AND last_seen<?1",
+                        "SELECT account_id,node_id,generation FROM nodes WHERE online=1 AND last_seen<?1",
                     )?;
-                    s.query_map([now() - NODE_TIMEOUT], |r| Ok((r.get(0)?, r.get(1)?)))?
-                        .collect()
+                    s.query_map([now() - NODE_TIMEOUT], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })?
+                    .collect()
                 })();
-                let deliveries = (|| -> rusqlite::Result<Vec<(String, String, Value)>> {
-                    let mut s=db.prepare("SELECT a.node_id,m.message_id,m.envelope,m.seq FROM messages m JOIN agents a ON a.session_id=m.recipient JOIN nodes n ON n.node_id=a.node_id WHERE m.stage='hub_received' AND m.expires_at>?1 AND n.online=1 AND a.membership='joined' ORDER BY m.seq LIMIT 100")?;
+                let deliveries = (|| -> rusqlite::Result<Vec<(String, String, String, Value)>> {
+                    let mut s=db.prepare("SELECT m.account_id,a.node_id,m.message_id,m.envelope,m.seq FROM messages m JOIN agents a ON a.account_id=m.account_id AND a.session_id=m.recipient JOIN nodes n ON n.account_id=a.account_id AND n.node_id=a.node_id WHERE m.stage='hub_received' AND m.expires_at>?1 AND n.online=1 AND a.membership='joined' ORDER BY m.seq LIMIT 100")?;
                     s.query_map([now()], |r| {
-                        let envelope: String = r.get(2)?;
+                        let envelope: String = r.get(3)?;
                         let mut message =
                             serde_json::from_str::<Value>(&envelope).unwrap_or(Value::Null);
-                        message["sequence"] = json!(r.get::<_, i64>(3)?);
-                        Ok((r.get(0)?, r.get(1)?, message))
+                        message["sequence"] = json!(r.get::<_, i64>(4)?);
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, message))
                     })?
                     .collect()
                 })();
                 (stale.unwrap_or_default(), deliveries.unwrap_or_default())
             };
-            for (node, generation) in stale {
-                self.disconnect(&node, generation).await;
+            for (account, node, generation) in stale {
+                self.disconnect(&account, &node, generation).await;
             }
-            for (node, _id, message) in deliveries {
+            for (account, node, _id, message) in deliveries {
                 // Fire-and-forget notifications are retried until recipient explicitly ACKs durable receipt.
-                if let Some(connection) = self.nodes.read().await.get(&node).cloned() {
+                if let Some(connection) = self.nodes.read().await.get(&(account, node)).cloned() {
                     let _ = connection
                         .tx
                         .try_send(json!({"method":"node.deliver","params":{"message":message}}));
@@ -1196,36 +1366,45 @@ fn web_cookie(hub: &Hub, value: &str, max_age: i64) -> HeaderValue {
     .expect("generated web cookie is a valid header")
 }
 
-async fn web_login(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+async fn web_login(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !account_web::same_origin(&hub, &headers) {
+        return web_no_store(StatusCode::FORBIDDEN.into_response());
+    }
+    if account_web::auth_limited(&hub, &headers, peer, "token") {
+        return web_no_store(StatusCode::TOO_MANY_REQUESTS.into_response());
+    }
     let Some(credential) = hub.authenticate(&headers) else {
         return web_no_store(StatusCode::UNAUTHORIZED.into_response());
     };
     if credential.role != "client" {
         return web_no_store(StatusCode::FORBIDDEN.into_response());
     }
-    match hub.create_web_session(&credential) {
-        Ok((id, expires_at)) => {
-            let mut response =
-                Json(json!({"authenticated":true,"expires_at":expires_at})).into_response();
-            response.headers_mut().insert(
-                header::SET_COOKIE,
-                web_cookie(&hub, &id, WEB_SESSION_LIFETIME),
-            );
-            web_no_store(response)
-        }
-        Err(_) => web_no_store(StatusCode::TOO_MANY_REQUESTS.into_response()),
-    }
+    account_web::session_response(&hub, &credential)
 }
 
 async fn web_session_status(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
-    if hub.authenticate_web(&headers).is_some() {
-        web_no_store(Json(json!({"authenticated":true})).into_response())
+    if let Some(credential) = hub.authenticate_web(&headers) {
+        let account = crate::accounts::get(
+            &hub.db.lock().expect("database lock"),
+            &credential.account_id,
+        );
+        web_no_store(
+            Json(json!({"authenticated":true,"account":account.ok().flatten().map(|a| a.json())}))
+                .into_response(),
+        )
     } else {
         web_no_store(StatusCode::UNAUTHORIZED.into_response())
     }
 }
 
 async fn web_logout(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    if !account_web::same_origin(&hub, &headers) {
+        return web_no_store(StatusCode::FORBIDDEN.into_response());
+    }
     if let Some(id) = web_session_id(&headers)
         && let Ok(mut sessions) = hub.web_sessions.lock()
     {
@@ -1246,6 +1425,9 @@ async fn rpc(
     let credential = if headers.contains_key(header::AUTHORIZATION) {
         hub.authenticate(&headers)
     } else {
+        if !account_web::same_origin(&hub, &headers) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
         hub.authenticate_web(&headers)
     };
     let Some(credential) = credential else {
@@ -1336,9 +1518,9 @@ fn decorate_thread(thread: &mut Value, agent: &Value, local_node: &str) {
 }
 
 impl Hub {
-    fn global_threads(&self, p: &Value, local_node: &str) -> Result<Value> {
+    fn global_threads(&self, account: &str, p: &Value, local_node: &str) -> Result<Value> {
         let mut entries = self
-            .agents_value()?
+            .agents_value(account)?
             .into_iter()
             .filter(|a| {
                 if p["archived"].as_bool().unwrap_or(false) {
@@ -1417,16 +1599,22 @@ async fn ws_app(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let node = match hub.resolve_node(&query.node_id) {
+    let node = match hub.resolve_node(&credential.account_id, &query.node_id) {
         Ok(node) => node,
         Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
     };
     let Ok(permit) = hub.ws_slots.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
+    let Ok(account_permit) = hub
+        .account_websocket_slots(&credential.account_id)
+        .try_acquire_owned()
+    else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     let owner = Uuid::new_v4().to_string();
     let controlled_nodes = if query.global {
-        match hub.nodes_value() {
+        match hub.nodes_value(&credential.account_id) {
             Ok(nodes) => nodes
                 .as_array()
                 .into_iter()
@@ -1444,7 +1632,7 @@ async fn ws_app(
         let mut controllers = hub.native_controllers.lock().expect("controllers lock");
         if controlled_nodes
             .iter()
-            .any(|id| controllers.contains_key(id))
+            .any(|id| controllers.contains_key(&(credential.account_id.clone(), id.clone())))
         {
             return (
                 StatusCode::CONFLICT,
@@ -1453,25 +1641,28 @@ async fn ws_app(
                 .into_response();
         }
         for id in &controlled_nodes {
-            controllers.insert(id.clone(), owner.clone());
+            controllers.insert((credential.account_id.clone(), id.clone()), owner.clone());
         }
     }
     let fail_hub = hub.clone();
     let fail_nodes = controlled_nodes.clone();
     let fail_owner = owner.clone();
+    let fail_account = credential.account_id.clone();
     ws.max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .on_failed_upgrade(move |_error| {
             if let Ok(mut controllers) = fail_hub.native_controllers.lock() {
                 for id in &fail_nodes {
-                    if controllers.get(id) == Some(&fail_owner) {
-                        controllers.remove(id);
+                    let key = (fail_account.clone(), id.clone());
+                    if controllers.get(&key) == Some(&fail_owner) {
+                        controllers.remove(&key);
                     }
                 }
             }
         })
         .on_upgrade(move |socket| async move {
             let _permit = permit;
+            let _account_permit = account_permit;
             native_connection(
                 hub,
                 credential,
@@ -1497,6 +1688,11 @@ async fn native_connection(
 ) {
     let global = query.global;
     let viewer_node = query.viewer_node_id.unwrap_or_else(|| node.clone());
+    let mut account_revoked = hub.account_revocation(&credential.account_id);
+    if *account_revoked.borrow() {
+        return;
+    }
+    let event_account = credential.account_id.clone();
     let actor = Actor {
         credential,
         generation: None,
@@ -1527,7 +1723,8 @@ async fn native_connection(
         loop {
             match events.recv().await {
                 Ok(event)
-                    if event["method"] == "mesh.node_event"
+                    if event["account_id"] == event_account
+                        && event["method"] == "mesh.node_event"
                         && (global || event["params"]["node_id"] == event_node) =>
                 {
                     if let Some(native) = event.pointer("/params/event") {
@@ -1551,7 +1748,7 @@ async fn native_connection(
                         }
                         if let Some(thread) = native.pointer_mut("/params/thread")
                             && let Some(id) = thread["id"].as_str()
-                            && let Ok(agent) = event_hub.resolve_agent(id)
+                            && let Ok(agent) = event_hub.resolve_agent(&event_account, id)
                         {
                             decorate_thread(thread, &agent, &local_node);
                         }
@@ -1573,7 +1770,19 @@ async fn native_connection(
     let slots = Arc::new(tokio::sync::Semaphore::new(32));
     let mut window = tokio::time::Instant::now();
     let mut count = 0;
-    while let Some(Ok(message)) = reader.next().await {
+    loop {
+        let message = tokio::select! {
+            message = reader.next() => message,
+            changed = account_revoked.changed() => {
+                if changed.is_err() || *account_revoked.borrow() {
+                    break;
+                }
+                continue;
+            }
+        };
+        let Some(Ok(message)) = message else {
+            break;
+        };
         let text = match message {
             Message::Text(text) => text,
             Message::Close(_) => break,
@@ -1616,11 +1825,11 @@ async fn native_connection(
             let frontend_id = request.get("id").cloned().unwrap_or(Value::Null);
             let response: Result<Value> = async {
                 let method = request["method"].as_str().unwrap_or("").to_string();
-                if global && method == "thread/list" {return hub.global_threads(&request["params"],&viewer_node);}
                 if global && method == "thread/start" {
                     bail!("global thread creation requires an explicit destination Node; use /spawn or the selected local view");
                 }
                 let mut destination = active_node.lock().await.clone();
+                if global && method == "thread/list" {return hub.global_threads(&actor.credential.account_id,&request["params"],&viewer_node);}
                 if method.is_empty() {
                     let id = request["id"].as_str().context("unknown native response ID")?;
                     let (target,native_id) = approvals.lock().await.respond(id)?;
@@ -1628,7 +1837,7 @@ async fn native_connection(
                     request["id"] = native_id;
                 } else if global {
                     if let Some(id) = request.pointer("/params/threadId").and_then(Value::as_str)
-                        && let Ok(agent) = hub.resolve_agent(id)
+                        && let Ok(agent) = hub.resolve_agent(&actor.credential.account_id, id)
                     {destination = required(&agent,"node_id")?.to_owned();}
                     if matches!(method.as_str(),"thread/resume"|"thread/fork"|"turn/start") {*active_node.lock().await=destination.clone();}
                 }
@@ -1642,7 +1851,7 @@ async fn native_connection(
                 }
                 if let Some(thread) = result.get_mut("thread")
                     && let Some(id) = thread["id"].as_str()
-                    && let Ok(agent) = hub.resolve_agent(id)
+                    && let Ok(agent) = hub.resolve_agent(&actor.credential.account_id, id)
                 {decorate_thread(thread,&agent,&viewer_node);}
                 Ok(result)
             }.await;
@@ -1679,10 +1888,17 @@ async fn ws_node(
     let Ok(permit) = hub.ws_slots.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
+    let Ok(account_permit) = hub
+        .account_websocket_slots(&credential.account_id)
+        .try_acquire_owned()
+    else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     ws.max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .on_upgrade(move |socket| async move {
             let _permit = permit;
+            let _account_permit = account_permit;
             socket_connection(hub, credential, socket).await
         })
         .into_response()
@@ -1702,16 +1918,27 @@ async fn ws_client(
     let Ok(permit) = hub.ws_slots.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
+    let Ok(account_permit) = hub
+        .account_websocket_slots(&credential.account_id)
+        .try_acquire_owned()
+    else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     ws.max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .on_upgrade(move |socket| async move {
             let _permit = permit;
+            let _account_permit = account_permit;
             socket_connection(hub, credential, socket).await
         })
         .into_response()
 }
 
 async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSocket) {
+    let mut account_revoked = hub.account_revocation(&credential.account_id);
+    if *account_revoked.borrow() {
+        return;
+    }
     let (tx, mut rx) = mpsc::channel::<Value>(128);
     let (revoke, mut revoked) = watch::channel(false);
     let _revoke_guard = revoke.clone();
@@ -1725,10 +1952,10 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
                 Ok(db) => db,
                 Err(_) => return,
             };
-            if db.execute("UPDATE nodes SET generation=generation+1,online=1,last_seen=?1 WHERE node_id=?2",params![now(),node]).is_err(){return;}
+            if db.execute("UPDATE nodes SET generation=generation+1,online=1,last_seen=?1 WHERE account_id=?2 AND node_id=?3",params![now(),credential.account_id,node]).is_err(){return;}
             match db.query_row(
-                "SELECT generation FROM nodes WHERE node_id=?1",
-                [node],
+                "SELECT generation FROM nodes WHERE account_id=?1 AND node_id=?2",
+                params![credential.account_id, node],
                 |r| r.get(0),
             ) {
                 Ok(g) => g,
@@ -1736,14 +1963,15 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
             }
         };
         let mut nodes = hub.nodes.write().await;
+        let key = (credential.account_id.clone(), node.to_owned());
         if nodes
-            .get(node)
+            .get(&key)
             .is_some_and(|current| current.generation > generation)
         {
             return;
         }
         nodes.insert(
-            node.to_owned(),
+            key,
             NodeConnection {
                 generation,
                 tx: tx.clone(),
@@ -1779,7 +2007,13 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
         if client {
             loop {
                 match subscription.recv().await {
-                    Ok(event) => {
+                    Ok(mut event) => {
+                        if event["account_id"] != event_actor.credential.account_id {
+                            continue;
+                        }
+                        if let Some(object) = event.as_object_mut() {
+                            object.remove("account_id");
+                        }
                         let permission = match event["method"].as_str() {
                             Some("mesh.node_event") => "mesh.native",
                             Some("mesh.agent_updated") => "mesh.list_agents",
@@ -1810,6 +2044,12 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
             message = reader.next() => message,
             changed = revoked.changed() => {
                 if changed.is_err() || *revoked.borrow() {
+                    break;
+                }
+                continue;
+            }
+            changed = account_revoked.changed() => {
+                if changed.is_err() || *account_revoked.borrow() {
                     break;
                 }
                 continue;
@@ -1858,10 +2098,11 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
             ) {
                 let pending = {
                     let mut all = hub.pending.lock().expect("pending lock");
-                    if all
-                        .get(id)
-                        .is_some_and(|p| p.node_id == node && p.generation == generation)
-                    {
+                    if all.get(id).is_some_and(|p| {
+                        p.account_id == actor.credential.account_id
+                            && p.node_id == node
+                            && p.generation == generation
+                    }) {
                         all.remove(id)
                     } else {
                         None
@@ -1899,7 +2140,8 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
     write_task.abort();
     event_task.abort();
     if let (Ok(node), Some(generation)) = (actor.node_id(), actor.generation) {
-        hub.disconnect(node, generation).await;
+        hub.disconnect(&actor.credential.account_id, node, generation)
+            .await;
     }
 }
 
@@ -1940,6 +2182,7 @@ pub async fn run(
     tokio::spawn(hub.clone().maintenance());
     let app = Router::new()
         .merge(crate::web::router())
+        .merge(account_web::router())
         .merge(enrollment::router())
         .route(
             "/health",
@@ -1960,7 +2203,11 @@ pub async fn run(
         .with_state(hub);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(%bind,"Mesh Hub listening on loopback");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -1973,6 +2220,7 @@ mod tests {
         let credentials = Credentials {
             credentials: vec![
                 Credential {
+                    account_id: legacy_account(),
                     token_sha256: "a".repeat(64),
                     role: "node".into(),
                     node_id: Some(first.clone()),
@@ -1981,6 +2229,7 @@ mod tests {
                     can_enroll_nodes: false,
                 },
                 Credential {
+                    account_id: legacy_account(),
                     token_sha256: "b".repeat(64),
                     role: "node".into(),
                     node_id: Some(second.clone()),
@@ -2029,9 +2278,13 @@ mod tests {
         let hub = Arc::new(hub);
         let response = node_check(State(hub.clone()), headers).await;
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(hub.agents_value().unwrap().is_empty());
         assert!(
-            hub.nodes_value()
+            hub.agents_value(crate::accounts::LEGACY_ACCOUNT)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            hub.nodes_value(crate::accounts::LEGACY_ACCOUNT)
                 .unwrap()
                 .as_array()
                 .unwrap()
@@ -2056,14 +2309,19 @@ mod tests {
         let (tx, _rx) = mpsc::channel(1);
         let (revoke, _revoked) = watch::channel(false);
         hub.nodes.write().await.insert(
-            actor.node_id().unwrap().into(),
+            (
+                actor.credential.account_id.clone(),
+                actor.node_id().unwrap().to_owned(),
+            ),
             NodeConnection {
                 generation: 1,
                 tx,
                 revoke,
             },
         );
-        let snapshot = hub.resolve_agent(&id).unwrap();
+        let snapshot = hub
+            .resolve_agent(crate::accounts::LEGACY_ACCOUNT, &id)
+            .unwrap();
         hub.dispatch(&actor, "mesh.leave", json!({"session_id":id}))
             .await
             .unwrap();
@@ -2071,7 +2329,11 @@ mod tests {
             .upsert_agent(&actor, &json!({"agent":snapshot,"state_only":true}))
             .unwrap();
         assert_eq!(result["ignored"], true);
-        assert_eq!(hub.resolve_agent(&id).unwrap()["membership_status"], "left");
+        assert_eq!(
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, &id)
+                .unwrap()["membership_status"],
+            "left"
+        );
         assert!(
             hub.upsert_agent(&other, &json!({"agent":snapshot,"state_only":true}))
                 .is_err()
@@ -2081,7 +2343,8 @@ mod tests {
         hub.upsert_agent(&actor, &json!({"agent":snapshot}))
             .unwrap();
         assert_eq!(
-            hub.resolve_agent(&id).unwrap()["membership_status"],
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, &id)
+                .unwrap()["membership_status"],
             "joined"
         );
         let mut archived = snapshot.clone();
@@ -2094,7 +2357,8 @@ mod tests {
             true
         );
         assert_eq!(
-            hub.resolve_agent(&id).unwrap()["membership_status"],
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, &id)
+                .unwrap()["membership_status"],
             "archived"
         );
         let mut fresh = snapshot;
@@ -2105,8 +2369,11 @@ mod tests {
             true
         );
         assert!(
-            hub.resolve_agent(fresh["session_id"].as_str().unwrap())
-                .is_err()
+            hub.resolve_agent(
+                crate::accounts::LEGACY_ACCOUNT,
+                fresh["session_id"].as_str().unwrap()
+            )
+            .is_err()
         );
     }
     #[tokio::test]
@@ -2204,6 +2471,7 @@ mod tests {
     fn native_mesh_control_enforces_the_underlying_operation_acl() {
         let limited = Actor {
             credential: Credential {
+                account_id: legacy_account(),
                 token_sha256: "c".repeat(64),
                 role: "client".into(),
                 node_id: None,
@@ -2232,6 +2500,7 @@ mod tests {
 
         let peer_ops = Actor {
             credential: Credential {
+                account_id: legacy_account(),
                 operations: Some(vec!["mesh.send_message".into(), "mesh.create_agent".into()]),
                 ..limited.credential.clone()
             },
@@ -2247,6 +2516,7 @@ mod tests {
         let (hub, node, _) = fixture();
         let actor = Actor {
             credential: Credential {
+                account_id: legacy_account(),
                 token_sha256: "c".repeat(64),
                 role: "client".into(),
                 node_id: None,
@@ -2314,7 +2584,9 @@ mod tests {
     fn offline_does_not_rewrite_task_state() {
         let (hub, a, _) = fixture();
         let id = join(&hub, &a);
-        let agent = hub.resolve_agent(&id).unwrap();
+        let agent = hub
+            .resolve_agent(crate::accounts::LEGACY_ACCOUNT, &id)
+            .unwrap();
         assert_eq!(agent["connection_status"], "offline");
         assert_eq!(agent["task_status"], "idle");
         assert_eq!(agent["membership_status"], "joined");
@@ -2324,8 +2596,15 @@ mod tests {
         let (hub, a, b) = fixture();
         let id = join(&hub, &a);
         join(&hub, &b);
-        assert!(hub.resolve_agent("test").is_err());
-        assert_eq!(hub.resolve_agent(&id).unwrap()["session_id"], id);
+        assert!(
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, "test")
+                .is_err()
+        );
+        assert_eq!(
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, &id)
+                .unwrap()["session_id"],
+            id
+        );
     }
     #[test]
     fn message_size_ttl_and_depth_are_bounded() {
@@ -2356,15 +2635,23 @@ mod tests {
                 "native_thread":{"id":id,"cwd":"/data/project","name":"test","createdAt":1,"updatedAt":2,"turns":[]}}})).unwrap();
         }
         let local = a.node_id().unwrap();
-        let page = hub.global_threads(&json!({"limit":1}), local).unwrap();
+        let page = hub
+            .global_threads(crate::accounts::LEGACY_ACCOUNT, &json!({"limit":1}), local)
+            .unwrap();
         assert_eq!(page["data"].as_array().unwrap().len(), 1);
         assert_eq!(page["data"][0]["cwd"], "/data/project");
         let cursor = page["nextCursor"].as_str().unwrap();
         let next = hub
-            .global_threads(&json!({"limit":1,"cursor":cursor}), local)
+            .global_threads(
+                crate::accounts::LEGACY_ACCOUNT,
+                &json!({"limit":1,"cursor":cursor}),
+                local,
+            )
             .unwrap();
         assert_ne!(page["data"][0]["id"], next["data"][0]["id"]);
-        let all = hub.global_threads(&json!({}), local).unwrap();
+        let all = hub
+            .global_threads(crate::accounts::LEGACY_ACCOUNT, &json!({}), local)
+            .unwrap();
         assert_eq!(
             all["data"]
                 .as_array()
@@ -2382,11 +2669,17 @@ mod tests {
                 [second],
             )
             .unwrap();
-        let all = hub.global_threads(&json!({}), local).unwrap();
+        let all = hub
+            .global_threads(crate::accounts::LEGACY_ACCOUNT, &json!({}), local)
+            .unwrap();
         assert_eq!(all["data"].as_array().unwrap().len(), 1);
         assert!(
-            hub.global_threads(&json!({"cursor":"other-backend"}), local)
-                .is_err()
+            hub.global_threads(
+                crate::accounts::LEGACY_ACCOUNT,
+                &json!({"cursor":"other-backend"}),
+                local
+            )
+            .is_err()
         );
     }
 
@@ -2408,6 +2701,7 @@ mod tests {
         let token = "web-session-test-management-token-more-than-32-bytes";
         let credentials = Credentials {
             credentials: vec![Credential {
+                account_id: legacy_account(),
                 token_sha256: format!("{:x}", Sha256::digest(token)),
                 role: "client".into(),
                 node_id: None,
@@ -2436,7 +2730,12 @@ mod tests {
         let hub = Arc::new(hub);
         let mut bearer = HeaderMap::new();
         bearer.insert("authorization", format!("Bearer {token}").parse().unwrap());
-        let login = web_login(State(hub.clone()), bearer).await;
+        let login = web_login(
+            State(hub.clone()),
+            ConnectInfo("127.0.0.1:12345".parse().unwrap()),
+            bearer,
+        )
+        .await;
         assert_eq!(login.status(), StatusCode::OK);
         assert_eq!(login.headers()[header::CACHE_CONTROL], "no-store");
         let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap();
@@ -2491,7 +2790,10 @@ mod tests {
         let (tx, _rx) = mpsc::channel(1);
         let (revoke, _revoked) = watch::channel(false);
         hub.nodes.write().await.insert(
-            actor.node_id().unwrap().into(),
+            (
+                actor.credential.account_id.clone(),
+                actor.node_id().unwrap().to_owned(),
+            ),
             NodeConnection {
                 generation: 1,
                 tx,
@@ -2499,7 +2801,7 @@ mod tests {
             },
         );
         hub.dispatch(&actor, "mesh.hello", json!({"protocol_version":1,"node_name":"chosen-host","hostname":"machine","home_dir":"/home/test"})).await.unwrap();
-        let nodes = hub.nodes_value().unwrap();
+        let nodes = hub.nodes_value(crate::accounts::LEGACY_ACCOUNT).unwrap();
         assert_eq!(nodes[0]["node_name"], "chosen-host");
         assert!(
             hub.dispatch(
@@ -2510,7 +2812,10 @@ mod tests {
             .await
             .is_err()
         );
-        assert_eq!(hub.nodes_value().unwrap()[0]["node_name"], "chosen-host");
+        assert_eq!(
+            hub.nodes_value(crate::accounts::LEGACY_ACCOUNT).unwrap()[0]["node_name"],
+            "chosen-host"
+        );
     }
 
     #[tokio::test]
@@ -2519,6 +2824,7 @@ mod tests {
         let id = join(&hub, &node);
         let manager = Actor {
             credential: Credential {
+                account_id: legacy_account(),
                 token_sha256: "c".repeat(64),
                 role: "client".into(),
                 node_id: None,
@@ -2540,13 +2846,17 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            hub.resolve_agent(&id).unwrap()["membership_status"],
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, &id)
+                .unwrap()["membership_status"],
             "joined"
         );
         let (tx, mut rx) = mpsc::channel(1);
         let (revoke, _revoked) = watch::channel(false);
         hub.nodes.write().await.insert(
-            node.node_id().unwrap().into(),
+            (
+                node.credential.account_id.clone(),
+                node.node_id().unwrap().to_owned(),
+            ),
             NodeConnection {
                 generation: 1,
                 tx,
@@ -2573,7 +2883,11 @@ mod tests {
             .unwrap();
         assert_eq!(result["membership_status"], "left");
         responder.await.unwrap();
-        assert_eq!(hub.resolve_agent(&id).unwrap()["membership_status"], "left");
+        assert_eq!(
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, &id)
+                .unwrap()["membership_status"],
+            "left"
+        );
     }
 
     #[tokio::test]
@@ -2584,6 +2898,7 @@ mod tests {
         hub.credentials[0].token_sha256 = node.credential.token_sha256.clone();
         let manager = Actor {
             credential: Credential {
+                account_id: legacy_account(),
                 token_sha256: "c".repeat(64),
                 role: "client".into(),
                 node_id: None,
@@ -2623,7 +2938,10 @@ mod tests {
         let (tx, _rx) = mpsc::channel(1);
         let (revoke, mut revoked) = watch::channel(false);
         hub.nodes.write().await.insert(
-            node.node_id().unwrap().into(),
+            (
+                node.credential.account_id.clone(),
+                node.node_id().unwrap().to_owned(),
+            ),
             NodeConnection {
                 generation: 1,
                 tx,
@@ -2637,8 +2955,15 @@ mod tests {
         assert_eq!(result["credential_revoked"], true);
         assert_eq!(result["removed_agents"], 1);
         assert!(*revoked.borrow_and_update());
-        assert!(hub.resolve_agent(&first).is_err());
-        assert_eq!(hub.resolve_agent(&second).unwrap()["session_id"], second);
+        assert!(
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, &first)
+                .is_err()
+        );
+        assert_eq!(
+            hub.resolve_agent(crate::accounts::LEGACY_ACCOUNT, &second)
+                .unwrap()["session_id"],
+            second
+        );
         let grants: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(grants["credentials"].as_array().unwrap().len(), 2);
         assert!(
@@ -2689,5 +3014,120 @@ mod tests {
             routes.respond(&string_id).unwrap(),
             ("ascend".into(), json!("7"))
         );
+    }
+}
+
+#[cfg(test)]
+mod multi_account_tests {
+    use super::*;
+    use crate::accounts::Account;
+
+    #[tokio::test]
+    async fn accounts_isolate_shared_ids_messages_and_revocation() {
+        let root = std::env::temp_dir().join(format!("mesh-accounts-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let database = root.join("hub.sqlite");
+        let mut db = Connection::open(&database).unwrap();
+        schema::initialize(&mut db).unwrap();
+        let hash = crate::accounts::hash_password("shared test password").unwrap();
+        let alice = crate::accounts::create(&db, "alice", &hash, false).unwrap();
+        let bob = crate::accounts::create(&db, "bob", &hash, false).unwrap();
+        drop(db);
+        let node = Uuid::new_v4().to_string();
+        let session = Uuid::new_v4().to_string();
+        let alice_only = Uuid::new_v4().to_string();
+        let credential = |account: &Account, digest: String| Credential {
+            account_id: account.id.clone(),
+            token_sha256: digest,
+            role: "node".into(),
+            node_id: Some(node.clone()),
+            name: "shared-node".into(),
+            operations: None,
+            can_enroll_nodes: false,
+        };
+        let hub = Hub::open(
+            database,
+            Credentials {
+                credentials: vec![
+                    credential(&alice, "a".repeat(64)),
+                    credential(&bob, "b".repeat(64)),
+                ],
+            },
+        )
+        .unwrap();
+        let a = Actor {
+            credential: credential(&alice, "a".repeat(64)),
+            generation: Some(1),
+            controller: None,
+        };
+        let b = Actor {
+            credential: credential(&bob, "b".repeat(64)),
+            generation: Some(1),
+            controller: None,
+        };
+        let mut receivers = Vec::new();
+        for (actor, digest) in [(&a, "a"), (&b, "b")] {
+            let (tx, rx) = mpsc::channel(8);
+            let (revoke, _) = watch::channel(false);
+            receivers.push(rx);
+            hub.nodes.write().await.insert(
+                (actor.credential.account_id.clone(), node.clone()),
+                NodeConnection {
+                    generation: 1,
+                    tx,
+                    revoke,
+                },
+            );
+            hub.upsert_agent(actor, &json!({"agent":{"session_id":session,"name":format!("agent-{digest}"),"cwd":"/work","task_status":"idle"}})).unwrap();
+        }
+        hub.upsert_agent(&a, &json!({"agent":{"session_id":alice_only,"name":"alice-only","cwd":"/work","task_status":"idle"}})).unwrap();
+        for (actor, content) in [(&a, "alice-private"), (&b, "bob-private")] {
+            hub.send_message(actor, &json!({"session_id":session,"recipient_session_id":session,"message_id":"shared-message","content":content,"delivery_mode":"notify"})).unwrap();
+            let inbox = hub.inbox(actor, &json!({"session_id":session})).unwrap();
+            assert_eq!(inbox[0]["message"]["content"], content);
+            hub.ack(
+                actor,
+                &json!({"session_id":session,"message_id":"shared-message","stage":"processed"}),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            hub.resolve_agent(&alice.id, &session).unwrap()["name"],
+            "agent-a"
+        );
+        assert_eq!(
+            hub.resolve_agent(&bob.id, &session).unwrap()["name"],
+            "agent-b"
+        );
+        assert!(hub.resolve_agent(&bob.id, &alice_only).is_err());
+        assert!(hub.send_message(&b, &json!({"session_id":session,"recipient_session_id":alice_only,"content":"must-not-cross"})).is_err());
+        assert_eq!(
+            hub.nodes_value(&alice.id)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(hub.agents_value(&bob.id).unwrap().len(), 1);
+        let alice_revoked = hub.account_revocation(&alice.id);
+        let bob_revoked = hub.account_revocation(&bob.id);
+        crate::accounts::set_disabled(&hub.db.lock().unwrap(), &alice.id, true).unwrap();
+        hub.revoke_account_connections(&alice.id, true);
+        assert!(*alice_revoked.borrow());
+        assert!(!*bob_revoked.borrow());
+        assert!(hub.valid_generation(&a).await.is_err());
+        assert!(hub.valid_generation(&b).await.is_ok());
+        crate::accounts::set_disabled(&hub.db.lock().unwrap(), &alice.id, false).unwrap();
+        hub.revoke_account_connections(&alice.id, false);
+        assert!(hub.valid_generation(&a).await.is_ok());
+        drop(receivers);
+        drop(hub);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
