@@ -1424,3 +1424,22 @@ were used; no private/development session was inspected. No production Hub,
 remote Node, daily Codex installation or unrelated service was changed. No new
 three-machine or production-domain acceptance was performed. The Docker image was
 local-only, not pushed to a registry.
+
+
+## Publication verification — 0.5.1 (2026-12-06)
+
+Commit/tag: `3d9b1195361ae5fc3ed74810b348869cb8ed60f3`. GitHub Release
+v0.5.1 is a non-draft, non-prerelease Latest release. Downloaded Linux binary and
+sidecar passed `sha256sum -c`; the downloaded executable reported
+`codex-mesh 0.5.1`. Source-tag inspection found Dockerfile, both Compose files,
+Caddyfile, entrypoint and environment example.
+
+After the operator completed npm OTP authentication, registry metadata reported
+latest 0.5.1 with SHA-1 `17bc6bdb7c244572d00f2bf85a9ad184ee43a9ec` and integrity
+`sha512-+zjFnHfTuWkU5a745ToEyBZ5BPjEDRFkZuA0Z79rZjZxXetIMYSCv44Z7TQpEVAGYe3+aFb/5qzzCF2PYpP7Ag==`,
+matching the accepted 58/58 tarball. A fresh global prefix/cache registry install
+returned `codex-mesh 0.5.1`. Independent `/tmp` `npm exec` with a fresh cache also
+returned 0.5.1. A repository-subdirectory attempt returned ambient 0.1.0 and is
+not counted as registry evidence. Temporary registry installations/caches and the
+GitHub download fixture were removed. No production or daily installation was
+changed.

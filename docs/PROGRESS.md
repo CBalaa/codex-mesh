@@ -1,9 +1,8 @@
 # Progress
 
-Current scope, 2026-12-06: the verified 0.5.1 patch candidate adds an explicit
-interactive reauthorization path when a saved Node Token receives HTTP 401.
-The 0.5.0 release remains the published baseline until the 0.5.1 publication
-record below is complete. The standalone `codex-mesh tui` launcher remains
+Current scope, 2026-12-06: the 0.5.1 npm/GitHub patch release is published with
+explicit interactive reauthorization when a saved Node Token receives HTTP 401.
+The standalone `codex-mesh tui` launcher remains
 removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
 routing infrastructure are retained. Earlier dated entries are historical
 evidence, not new acceptance results for this release candidate.
@@ -900,3 +899,21 @@ doctor readiness and explicit UUID-mismatch rejection. Real model join, query,
 send, automatic wake, numeric result 899, inbox, leave and Hub cleanup all passed.
 No production Hub or daily Codex installation was changed; no remote deployment or
 container registry publication is implied by this candidate.
+
+
+## 2026-12-06 — 0.5.1 publication verified
+
+Release commit and annotated tag resolve to
+`3d9b1195361ae5fc3ed74810b348869cb8ed60f3`; `master` and `v0.5.1` were
+pushed. GitHub Release v0.5.1 is Latest and its binary/SHA-256 sidecar passed an
+actual download, checksum and `codex-mesh 0.5.1` execution check. The source tag
+contains both Compose deployment modes.
+
+The operator completed npm's required interactive OTP authorization. Registry
+metadata reports `@balababa/codex-mesh@0.5.1`, latest 0.5.1, SHA-1
+`17bc6bdb7c244572d00f2bf85a9ad184ee43a9ec` and the exact accepted integrity
+string. A fresh isolated global prefix/cache installed from the registry and
+returned `codex-mesh 0.5.1`. An independent `/tmp` working directory with a fresh
+cache returned 0.5.1 through `npm exec`; a repository-subdirectory attempt picked
+the ambient 0.1.0 command and was rejected as registry evidence. No production
+Hub, remote Node, daily Codex installation or Docker registry was changed.
