@@ -1336,3 +1336,10 @@ original published Hub 0.7.0 executable, not a rebuilt Hub. The checks retain
 the old Hub version throughout, exercise actual MCP wake/reply and scoped
 read/create/revocation, and clean up with no warnings. Actual registry
 publication remains pending; no production service has changed.
+
+Publication now requires npm's browser authentication for the write operation.
+The first attempt stopped when the headless host could not run `xdg-open`;
+the retry uses `--browser=false` and waits for the operator at npm's official
+authentication page. The link was provided privately in the conversation and
+is not recorded in Git. Registry download/global/npx verification must run after
+the authenticated publish completes; no publication success is claimed yet.

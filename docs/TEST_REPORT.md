@@ -2067,3 +2067,10 @@ or physical multi-machine rollout. Migration/restart and archive/unarchive scope
 gaps from the preceding source snapshot still apply. No daily Codex/Mesh Node,
 ld Hub, authentication state or private native history is changed by this test.
 Actual npm publication and fresh registry verification are separate next steps.
+
+The actual publish was initiated from this verified tarball. npm requested web
+authentication for publication despite the existing account's read-write package
+permission. Automatic browser opening failed on the headless host; the retry
+with `--browser=false --progress=false` prints the official authentication link
+and waits for human authentication. That link is not committed. No publication
+or registry verification result is claimed before that operation completes.
