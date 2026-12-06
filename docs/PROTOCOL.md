@@ -391,7 +391,7 @@ is created by these interfaces. Client-generated node Token plaintext stays loca
 Hub stores its hash in the existing credential document only after approval.
 
 
-## Account scoping (0.6.0 candidate)
+## Account scoping (0.6.0)
 
 Every authenticated credential belongs to one account. Existing credential entries
 without `account_id` are interpreted only as the compatible `legacy`/`owner`
@@ -411,7 +411,7 @@ metadata/decision requires a session or compatible client credential; first
 approval binds the enrollment to that account. CLI poll/complete/cancel still use
 the independent claim secret and do not accept a browser password. The Mesh
 protocol version remains 1, while Hub/package exact release checks move together
-to the candidate release.
+to release 0.6.0.
 
 
 ## Invitation registration

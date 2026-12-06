@@ -28,15 +28,15 @@ Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加�
 - **各机器使用自己的 Codex 认证、模型、沙箱与审批策略。** Codex 登录凭据从不上传到 Hub。
 - **Hub 强制只监听 loopback。** 公网访问必须经 SSH 隧道或已验证的 HTTPS 反向代理。
 
-### 多用户登录与隔离（0.6.0 候选）
+### 多用户登录与邀请注册
 
-当前工作区包含多用户候选实现，**npm 已发布稳定版仍是 0.5.1**。候选版本中：
+0.6.0 版本包含多用户隔离和邀请注册：
 
 - 第一个 `owner` 账户由我们手工初始化。管理员可直接创建用户；任何已登录用户也可生成 24 小时有效的一次性邀请码，受邀人通过 `/register` 注册，不是无限制开放注册。
 - 每个用户拥有独立 Mesh，Node、Agent、消息、事件和原生路由按账户隔离，管理员也没有跨用户 Mesh 视图。
 - 登录页复用 Pico 官方 `v1-sign-in` 模板，本地静态 CSS，无 React、CDN、统计或第三方请求。
 - 支持创建、禁用/启用、管理员重置密码和用户自行改密；现有数据与 Token 保留到 `owner` 账户。
-- 候选版本只本地打包验收，不自动发布或升级线上 Hub。
+- Hub 与客户端需一起升级到 0.6.0；安装包不会自动重启或升级线上服务。
 
 ## 快速开始
 
@@ -45,7 +45,7 @@ Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加�
 docker compose up -d --build
 
 # 客户端：每台已装 Codex 的机器
-npm install -g @balababa/codex-mesh@0.5.1
+npm install -g @balababa/codex-mesh@0.6.0
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -66,7 +66,7 @@ codex
 ### 1. 安装
 
 ```sh
-npm install -g @balababa/codex-mesh@0.5.1
+npm install -g @balababa/codex-mesh@0.6.0
 ```
 
 包内含预编译 Rust 二进制、启动器和 Skill。npm 包名是 `@balababa/codex-mesh`，命令是 `codex-mesh`。
@@ -175,7 +175,7 @@ Hub 是**纯基础设施**：不需要安装 Codex、不需要登录模型、不
 
 ### 方式一：Docker Compose（推荐）
 
-Docker 配置随 GitHub 源码 Release 分发，不包含在 npm 运行包内。先下载或克隆与客户端相同的 `v0.5.1` 源码标签，再执行以下命令。
+Docker 配置随 GitHub 源码 Release 分发，不包含在 npm 运行包内。先下载或克隆与客户端相同的 `v0.6.0` 源码标签，再执行以下命令。
 
 Hub 强制只监听 loopback。容器方案让 Hub 监听容器内 `127.0.0.1:9010`，由共享网络命名空间的 Caddy 终止 TLS 并对外提供 80/443。**Hub 的 9010 端口不发布到宿主机。**
 

@@ -1,27 +1,19 @@
 # npm installation and ordinary Codex setup
 
-Published npm release: **0.5.1**. Current source candidate: **0.6.0**.
+Current npm and source release: **0.6.0**.
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-Version 0.5.1 is published to npm and the matching Linux x86_64 GNU Hub binary
-is attached to GitHub Release v0.5.1 (verified on 2026-12-06). Upgrade the Hub
-deliberately before connecting 0.5.1 nodes.
+Version 0.6.0 is published to npm and the matching Linux x86_64 GNU Hub binary
+is attached to GitHub Release v0.6.0 (verified on 2026-12-06). Upgrade the Hub
+deliberately before connecting 0.6.0 nodes.
 The unrelated unscoped `codex-mesh` package is not this implementation.
 
-## 0.6.0 multi-account candidate (not published)
+## 0.6.0 multi-account and invitation registration
 
-The registry commands below install the stable 0.5.1 release, not the candidate.
-Build a candidate only from this source tree:
-
-```sh
-cargo build --release --locked
-npm run pack:release
-npm install -g artifacts/npm/balababa-codex-mesh-0.6.0.tgz
-```
-
-Open `/login` on the Hub. The existing `web-manager` Token signs into the compatible
+Version 0.6.0 is published to npm and the matching Linux x86_64 GNU Hub binary is
+attached to GitHub Release v0.6.0. Open `/login` on the Hub. The existing `web-manager` Token signs into the compatible
 `owner` account; ordinary users use the username/password created by an
 administrator. The administrator can create accounts, disable/enable them and
 reset passwords, but cannot browse another account's Mesh. Users can change their
@@ -36,7 +28,7 @@ Disabling an account also closes its existing Mesh connections. Per-account limi
 are 32 Nodes, 16 web sessions, 32 pending enrollments and 32 WebSockets, with at
 most 64 accounts; existing global and per-object limits remain.
 
-On first candidate startup, a transactional migration preserves all existing
+On first 0.6.0 startup, a transactional migration preserves all existing
 records and credentials under `owner`. Existing Tokens remain valid. New client or
 Node Tokens for another account can be issued only by the Hub operator:
 
@@ -46,8 +38,8 @@ codex-mesh credentials issue --credentials /private/mesh-hub/credentials.json \
   --account-id <account-uuid-from-user-management>
 ```
 
-Do not publish or deploy the candidate implicitly; real release and production
-upgrade remain separate operator actions.
+Upgrade Hub and clients deliberately to 0.6.0; installing the npm package alone
+does not restart or upgrade any service.
 
 ## Supported runtime
 
@@ -62,12 +54,12 @@ acceptance target. The daemon must already be running and normally authenticated
 Install the published release:
 
 ```sh
-npm install -g @balababa/codex-mesh@0.5.1
+npm install -g @balababa/codex-mesh@0.6.0
 codex-mesh setup
 codex-mesh doctor
 ```
 
-The x86_64 Hub binary is available from GitHub Release `v0.5.1`; verify it with
+The x86_64 Hub binary is available from GitHub Release `v0.6.0`; verify it with
 the attached `.sha256` file before installing it on the server.
 
 Installation itself has no lifecycle hook, never joins a session and never
@@ -208,7 +200,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.5.1.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.6.0.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 

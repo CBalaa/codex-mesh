@@ -203,7 +203,7 @@ Authorization headers out of logs. File-based node provisioning remains
 available for scripts. This change does not deploy or upgrade the public Hub.
 
 
-## Multi-account activation (0.6.0 candidate)
+## Multi-account activation (0.6.0)
 
 The activation link returns to `/login` when no session exists. Users authenticate
 with their own username/password; the compatible manager Token remains available

@@ -233,7 +233,7 @@ windows reset on Hub restart and are not a distributed anti-abuse service.
 
 ## Multi-account authentication and isolation
 
-The 0.6.0 candidate treats the account as a mandatory Hub authorization boundary.
+Release 0.6.0 treats the account as a mandatory Hub authorization boundary.
 Passwords are checked with Argon2id, never stored in plaintext, and password work
 is bounded to two blocking tasks. Unknown and disabled accounts use the same login
 failure response and a dummy hash path. Login endpoints apply source/account rate

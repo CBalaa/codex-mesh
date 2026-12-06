@@ -166,7 +166,7 @@ deliberately upgraded to the same release. No public deployment, publication or
 ordinary daemon restart is an implicit part of upgrading packages.
 
 
-## Multi-account isolation (0.6.0 candidate)
+## Multi-account isolation (0.6.0)
 
 A single Hub and SQLite database serve multiple independent accounts. Every
 credential and Mesh record has an internal `account_id`; the native Thread ID

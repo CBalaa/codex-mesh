@@ -432,7 +432,7 @@ re-creation. A Compose `healthy` status currently checks only `codex-mesh
 browser/model acceptance remain separate checks.
 
 
-## Multi-account and migration acceptance (0.6.0 candidate)
+## Multi-account and migration acceptance (0.6.0)
 
 Run the real two-account transport/browser-independent checks with the existing
 ignored Python environment:
