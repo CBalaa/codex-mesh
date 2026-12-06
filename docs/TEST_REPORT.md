@@ -1893,3 +1893,39 @@ this configuration correction. No Rust/npm application source changed.
 Evidence remains ignored under `.mesh/ld-upgrade-070/`: revised plan/configuration,
 `test_preflight.py`, `preflight-tests.log`, checksums and `rust-regression.log`.
 The previous staged text files were retained privately on ld before replacement.
+
+## 2026-12-06 — ld production activation and independent post-update checks
+
+The operator's corrected sudo updater completed the actual **0.6.0 → 0.7.0**
+production switch with **9/9 checks passed**. A read-only SSH fetch of its
+mode-0600 `result.json` matches the supplied output. Independent checks at
+16:30 UTC+08:00 confirm the running service, not just a locally tested artifact.
+
+| Production check | Measured result / evidence source |
+| --- | --- |
+| Loopback `/health` | Independently verified **0.7.0**, service `codex-mesh`, protocol 1 |
+| Public HTTPS `/health` | Independently verified **0.7.0** with normal TLS verification |
+| Hub listener | Independently verified only `127.0.0.1:9010` |
+| Public `/login` and `/register` | Independently verified HTTP **200 / 200** |
+| Unauthenticated `/v1/rpc` | Independently verified HTTP **401** |
+| Host Caddy | Independently verified active, original PID **637** |
+| New Hub process/container | PID **636599**; `/proc` cgroup matches the updater's new container ID |
+| Same state volume, credentials and manager Token | Passed in the privileged updater report |
+| SQLite integrity and preserved identities | Passed in updater report; **2 users**, **0 Nodes**, **0 Agents**, unchanged |
+| Private stopped-state backup | Created and hashed by updater; SHA-256 `ba22abbdb134027fbcc9d2ec44be753f98c9d747b2f3e1ec1d98adefa87ad389` |
+
+The backup directory is
+`/home/chh/.local/share/codex-mesh/ld-upgrade-0.7.0/backups/20261206-162823-ondlyo5g`.
+Raw production database/credentials/backup were not copied or read during the
+unprivileged independent verification. Production preservation results above are
+explicitly attributed to the operator-run privileged updater, not duplicated
+claims of direct Docker/state access. Safe evidence is retained under ignored
+`.mesh/ld-upgrade-070/production-result.json` and `production-verification.json`.
+
+Scope gaps: no Nodes/Agents were registered before activation, so production
+reconnect recovery was not exercised. Authenticated browser login, model turns
+and production rollback were not exercised. The earlier isolated real-Docker
+rollback rehearsal remains separate evidence. No new application code changed;
+the immediately preceding formatter/Clippy/**60 passed, 1 ignored** workspace
+regression remains the source baseline. The deployment is complete; do not rerun
+the one-shot updater against the already replaced old container.

@@ -1,5 +1,11 @@
 # Progress
 
+Production deployment verified, 2026-12-06: the operator upgraded the existing
+ld Hub from 0.6.0 to **0.7.0**. Independent SSH checks confirm loopback and
+verified public TLS health, unchanged loopback-only binding/Caddy and expected
+HTTP authorization behavior. Deployment details and remaining scope are in the
+latest dated entry below; earlier pending-deployment entries are historical.
+
 Current scope, 2026-12-06: the user-authorized 0.7.0 npm/GitHub release is
 published and independently verified. It adds actual daemon interface probes and
 same-major Hub compatibility (Mesh protocol 1), including 0.x. The 0.6.0
@@ -1245,3 +1251,32 @@ changed. Fresh public HTTPS health remains **0.6.0** and Caddy remains active at
 PID 637. Production backup, activation, full updater/rollback and Node recovery
 still require the operator to rerun the corrected sudo updater; none are claimed
 complete. No publication or push was performed during this correction.
+
+## 2026-12-06 — ld production Hub upgraded and independently verified
+
+The operator ran the corrected updater with sudo and it completed successfully:
+**9/9 production checks passed**. The remote `result.json` agrees with the
+operator's output. It reports the original external volume and credential/Token
+hashes unchanged, schema/integrity checks passed, and all **2 users** preserved.
+Registered Nodes and Agents were **0 before and 0 after**. A private stopped-state
+backup was created at
+`/home/chh/.local/share/codex-mesh/ld-upgrade-0.7.0/backups/20261206-162823-ondlyo5g`,
+with reported archive SHA-256
+`ba22abbdb134027fbcc9d2ec44be753f98c9d747b2f3e1ec1d98adefa87ad389`.
+
+Independent read-only SSH verification at 16:30 UTC+08:00 confirms both loopback
+and verified public HTTPS `/health` report **0.7.0 / protocol 1**. Port 9010
+listens only on `127.0.0.1`; public login/registration return HTTP 200 and
+unauthenticated RPC returns HTTP 401. Caddy remains active with original PID 637.
+Hub PID 636599 has the new container's cgroup, matching the updater result.
+The production update is complete; the one-shot updater remains pinned to the
+removed 0.6.0 container and should not be rerun as a routine health check.
+
+Production Node/Agent reconnect recovery was not exercised because none were
+registered. Authenticated browser login and production rollback were not tested;
+no artificial sessions, messages or model turns were created to inflate coverage.
+Raw production state/backup contents were not independently read without sudo;
+their preservation checks are attributed to the operator-run updater. Safe result
+and independent verification evidence remain ignored under
+`.mesh/ld-upgrade-070/production-result.json` and `production-verification.json`.
+No additional Rust/npm source changes, publication or push occurred.
