@@ -1,8 +1,8 @@
 # Measured test report
 
-Current scope, **2026-12-06**: the locally verified 0.6.0 candidate adds
-multi-account isolation, password login and invitation-only registration; the
-final dated sections record acceptance. The published baseline remains 0.5.1. The standalone management TUI
+Current scope, **2026-12-06**: the 0.6.0 npm/GitHub release adds multi-account
+isolation, password login and invitation-only registration; the final dated
+sections record acceptance and publication verification. The published baseline remains 0.5.1. The standalone management TUI
 launcher remains removed; Hub/web, Node, ordinary Codex MCP/Skill and native
 routing infrastructure remain. Earlier TUI runs are historical evidence and do
 not describe current command availability.
@@ -1560,3 +1560,23 @@ Both isolated native daemon graceful stops timed out. The fixture then terminate
 only daemon/child processes verified as belonging to that test and recorded this
 in `cleanup_notes`; it is not hidden as a clean stop and is not a failed Mesh check.
 No unrelated Codex daemon, production Hub or remote service was changed.
+
+
+## Publication verification — 0.6.0 (2026-12-06)
+
+Commit/tag: `a3c48127a507fa830b02c49ca2686b982649b4db`. GitHub Release
+v0.6.0 is a non-draft, non-prerelease Latest release. The downloaded Linux binary
+and sidecar passed `sha256sum -c`; the downloaded executable reported
+`codex-mesh 0.6.0`. Source-tag inspection found Dockerfile, both Compose files,
+Caddyfile, entrypoint and environment example.
+
+Registry metadata reports latest 0.6.0 with SHA-1
+`dd6730c79bd5869c812b4ff767cb126f5a72ab05` and integrity
+`sha512-qGUfY5UqwUhwlmXYcvyA9Fv+msfAlODb1sxG/KXf46w07gfQLqKGzeNQYvp2ajGNAlQvV3Y2quxf+DdcNFcwPA==`,
+matching the final accepted tarball. Its SHA-256 is
+`ef3bf66f5c39541f4ecfe0aa7101e6671d94f7c7816c67862cfb6e2198421b3c`.
+A fresh global prefix/cache registry install returned `codex-mesh 0.6.0`.
+Independent `/tmp` `npm exec` with a fresh cache also returned 0.6.0. An initial
+version-specific 404 was propagation delay, not accepted as failure evidence; the
+subsequent version list and all installation checks passed. Temporary fixtures
+were removed. No production or daily installation was upgraded.

@@ -1,6 +1,6 @@
 # Progress
 
-Current scope, 2026-12-06: the locally verified 0.6.0 candidate adds isolated
+Current scope, 2026-12-06: the 0.6.0 npm/GitHub release is published with isolated
 multi-account login, invitation-only registration, account management and a Pico
 official-template login page.
 The published npm/GitHub baseline remains 0.5.1, whose saved-Token HTTP 401
@@ -1009,3 +1009,25 @@ The evidence has `mock_model=false` and `passed=true`. Both isolated native daem
 graceful stops timed out; the harness then terminated only processes verified as
 test-owned, which it recorded in `cleanup_notes`. No test failure or production
 service interruption occurred. No Git push, release or deployment is performed.
+
+
+## 2026-12-06 — 0.6.0 publication verified
+
+Release commit and annotated tag resolve to
+`a3c48127a507fa830b02c49ca2686b982649b4db`; `master` and `v0.6.0` were pushed.
+GitHub Release v0.6.0 is Latest and its binary/SHA-256 sidecar passed an actual
+download, checksum and `codex-mesh 0.6.0` execution check. The source tag contains
+both Compose deployment modes. Release executable SHA-256 is
+`d70ca952d0b10704ea00cdb53407d0388775d243c066113b6111d118fa6cc35a`.
+
+The operator completed npm authentication. Registry metadata now reports
+`@balababa/codex-mesh@0.6.0` and `latest` 0.6.0, with SHA-1
+`dd6730c79bd5869c812b4ff767cb126f5a72ab05` and the exact accepted integrity
+string. Tarball SHA-256 is
+`ef3bf66f5c39541f4ecfe0aa7101e6671d94f7c7816c67862cfb6e2198421b3c`.
+A fresh isolated global prefix/cache installed from the registry and returned
+`codex-mesh 0.6.0`; independent `/tmp` `npm exec` with a fresh cache also returned
+0.6.0. The first version-specific metadata query returned 404 during propagation,
+then the package/version list became public and all checks passed. Temporary
+install/download fixtures were removed. No production Hub, remote Node, daily
+Codex installation or Docker registry was changed.
