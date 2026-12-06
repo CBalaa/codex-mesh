@@ -1826,8 +1826,8 @@ artifact is separate from the published GNU npm executable; no hash equality is
 implied. This deployment preparation changes no Rust/npm source and does not
 expand the previously measured 0.7.0 release/platform acceptance.
 
-The staged updater is bound to the observed host/container and assumed Compose service and
-refuses stale identity, unexpected state/configuration or active/unknown enrolled
+The staged updater is bound to the observed host/container and an assumed
+Compose service. It refuses stale identity, unexpected state/configuration or active/unknown enrolled
 task state. After a private stopped-state backup it switches only Hub and checks
 same volume, credentials and account/Node/Agent IDs, integrity, verified public
 TLS version, login/registration, unauthorized RPC rejection and unchanged Caddy
@@ -1856,3 +1856,40 @@ the plan; no ownership or volume guard has been relaxed.
 
 Only deployment diagnosis/documentation changed. No Rust/npm source changed and
 no regression rerun or successful production activation is claimed.
+
+## 2026-12-06 — corrected ld ownership and deployment preflight regression
+
+The operator's sudo-authenticated, filtered live Docker inspection establishes
+project `codex-mesh-ld`, service `hub` and state volume
+`codex-mesh-ld_hub-state` for the exact pinned container. The ignored plan,
+Compose project and external-volume name now use those values. The updater's
+ownership/volume conditions are unchanged; only mismatch diagnostics now include
+the expected and actual nonsecret identifiers. No production volume, container,
+credentials, native daemon or host Caddy was changed.
+
+| Check | Measured result |
+| --- | --- |
+| Corrected plan/Compose identity and external-volume agreement | Passed locally; uses the operator-inspected existing volume |
+| Mocked updater preflight checks | **17/17 locally; 17/17 on ld** |
+| Remote Python syntax and Compose validation | Passed |
+| Uploaded artifact checksums | All six pass; image archive unchanged |
+| Rust `cargo fmt --check` | Passed |
+| Rust workspace/all-targets Clippy with `-D warnings` | Passed |
+| `cargo test --workspace` | **60 passed, 0 failed, 1 opt-in ignored** |
+| Verified public HTTPS `/health` after staging | Still **0.6.0**, protocol 1 |
+| Host Caddy after staging | Active, unchanged PID 637 |
+| Corrected privileged production updater and post-upgrade recovery | Pending operator sudo execution; not passed |
+
+The preflight tests mock privilege/host/hash/inspect/version/health calls and stop
+before state inspection. They accept the supplied live metadata and reject wrong
+project/service, missing labels, wrong/missing/duplicate/bind state mounts, stale
+containers, changed network or published ports, changed command/binary, wrong
+host, missing privileges and archive mismatch. Mock command hooks permit only
+the expected version query and never invoke Docker. They do not verify actual
+production SQLite, backup, image load, switch or rollback. The earlier **15/15**
+real-Docker fixture rehearsal remains separate evidence and was not rerun for
+this configuration correction. No Rust/npm application source changed.
+
+Evidence remains ignored under `.mesh/ld-upgrade-070/`: revised plan/configuration,
+`test_preflight.py`, `preflight-tests.log`, checksums and `rust-regression.log`.
+The previous staged text files were retained privately on ld before replacement.

@@ -1216,3 +1216,32 @@ continues to require authentication. Do not remove the guard or guess replacemen
 identifiers. Production activation is blocked on that read-only operator query,
 not on release publication. No new updater execution or application-code change
 was performed during this diagnosis.
+
+## 2026-12-06 — ld live ownership pinned; corrected updater staged
+
+The operator supplied filtered, sudo-authenticated inspection of the pinned
+production container: name `codex-mesh-ld-hub-1`, Compose project
+`codex-mesh-ld`, service `hub`, named volume `codex-mesh-ld_hub-state` mounted
+at `/var/lib/codex-mesh`, with source
+`/var/lib/docker/volumes/codex-mesh-ld_hub-state/_data`. These actual identifiers
+replace the incorrect static defaults in the ignored deployment plan and
+Compose file. The original external volume remains the target; no new volume
+is requested. Host/container, ownership, network and volume guards remain
+enabled. Ownership/volume failures now show expected and actual nonsecret names.
+
+The corrected updater/configuration/review and a new mocked preflight test suite
+were uploaded to the same private ld staging directory. Previous staged text
+files are retained in `before-ownership-fix/`. Local and remote Python syntax,
+Compose validation and all six artifact checksums pass; the image archive is
+unchanged. Mocked preflight tests pass **17/17 locally and 17/17 on ld**. They
+accept the operator-observed labels/mount and reject wrong ownership/volume,
+network changes, stopped containers, changed arguments/binary, wrong host,
+missing privileges and archive mismatch, without production state access or
+Docker mutations. These are not a privileged updater end-to-end run.
+
+Rust formatter and warning-denying workspace Clippy were rerun successfully;
+workspace tests pass **60**, with **1 opt-in test ignored**. No Rust/npm source
+changed. Fresh public HTTPS health remains **0.6.0** and Caddy remains active at
+PID 637. Production backup, activation, full updater/rollback and Node recovery
+still require the operator to rerun the corrected sudo updater; none are claimed
+complete. No publication or push was performed during this correction.
