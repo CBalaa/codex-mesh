@@ -1,9 +1,11 @@
 # Progress
 
-Unreleased source work, 2026-12-06: setup no longer asks for or validates manual
-project directories. Remote project access derives from explicitly joined native
-session working directories; sandbox/approval and enrolled-session upgrade guards
-remain. This is not yet in published npm 0.7.0 and requires no Hub upgrade.
+Release preparation, 2026-12-06: the user authorized npm publication and selected
+**0.7.1**. Setup no longer asks for or validates manual project directories.
+Remote project access derives from explicitly joined native session working
+directories; sandbox/approval and enrolled-session upgrade guards remain.
+The existing published npm 0.7.0 lacks this change; no Hub upgrade is required.
+Actual 0.7.1 publication remains pending the checks recorded below.
 
 Production deployment verified, 2026-12-06: the operator upgraded the existing
 ld Hub from 0.6.0 to **0.7.0**. Independent SSH checks confirm loopback and
@@ -11,7 +13,7 @@ verified public TLS health, unchanged loopback-only binding/Caddy and expected
 HTTP authorization behavior. Deployment details and remaining scope are in the
 latest dated entry below; earlier pending-deployment entries are historical.
 
-Current scope, 2026-12-06: the user-authorized 0.7.0 npm/GitHub release is
+Published baseline, 2026-12-06: the user-authorized 0.7.0 npm/GitHub release is
 published and independently verified. It adds actual daemon interface probes and
 same-major Hub compatibility (Mesh protocol 1), including 0.x. The 0.6.0
 multi-account login, invitation-only registration, account management and Pico
@@ -1316,3 +1318,21 @@ upgrade protection. Evidence and remaining gaps are in `docs/TEST_REPORT.md`.
 Package/Rust/Skill version metadata remains 0.7.0 for this unpublished source
 snapshot. The exact published 0.7.0 archive was preserved/restored; no production
 Node/daemon/Hub changes, npm/GitHub publication or push are part of this work.
+
+## 2026-12-06 — 0.7.1 npm publication preparation
+
+The user authorized npm publication and explicitly selected **0.7.1**. Scope is
+the joined-session project policy from `1382be5`, aligned Rust/npm/Skill metadata
+and updated installation guidance. Hub application logic, protocol 1 and Hub
+database schema are unchanged. Existing Hub 0.7.0 requires no deployment change.
+This task does not publish a new GitHub Release or push Git history.
+
+Formatter, warning-denying Clippy, locked workspace tests (**67 passed, 1 opt-in
+ignored**), release build and npm tests (**28 passed**) pass on 0.7.1. The staged
+archive contains **14** allowlisted files with matching version/checksum metadata;
+public/latest npm publish dry-run passes. The exact tarball passes **72/72**
+real isolated systemd/process Node, Chromium and model checks against the
+original published Hub 0.7.0 executable, not a rebuilt Hub. The checks retain
+the old Hub version throughout, exercise actual MCP wake/reply and scoped
+read/create/revocation, and clean up with no warnings. Actual registry
+publication remains pending; no production service has changed.

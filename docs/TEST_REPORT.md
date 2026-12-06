@@ -2008,3 +2008,62 @@ not establish every upstream sandbox semantic. The exact published 0.7.0 archive
 was preserved/restored with SHA-256
 `881996a0c6dc663fd7c37cb0a96182053e8f17d551d1721dc70e68184aa9d2fb`;
 this candidate was not published or installed into daily/production services.
+
+## 2026-12-06 — exact 0.7.1 npm publication candidate
+
+The user authorized npm publication and selected 0.7.1. This release contains
+the session-derived project scope from `1382be5`, matching package/binary/Skill
+versions and updated setup guidance. Hub logic, protocol and Hub schema are
+unchanged; no production Hub update is included. GitHub publication/push is not
+part of this npm release task.
+
+| Check | Measured result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Passed |
+| `cargo test --locked --workspace` | **67 passed, 1 opt-in ignored** |
+| `cargo build --release --locked` | Passed, `codex-mesh 0.7.1` |
+| `npm test` | **28 passed** |
+| JavaScript/Python probe syntax and `git diff --check` | Passed |
+| Manifest, binary and Skill | All 0.7.1, protocol 1; SHA-256 matches; 14 release files |
+| Public/latest `npm publish --dry-run --json` | Passed; not an actual publication |
+| Exact 0.7.1 tarball against original Hub 0.7.0 with real browser/model | **72/72 passed**, `mock_model=false` |
+
+Candidate archive: `artifacts/npm/balababa-codex-mesh-0.7.1.tgz`, **6,003,921
+bytes**; SHA-256
+`8500350e5ac3c73723e476323f9840c179aa9bd1db9041b49d9e2624d15b0acc`;
+SHA-1 `2911e2228b1fad0e3901b2aa4be43dc5a0b9ebb9`. Binary SHA-256 is
+`cf43cf595ce0576927fd17b7fce636b288ba6023c812bcac200ffd8c250eee8d`.
+
+The compatibility run uses the executable extracted from the exact published
+0.7.0 archive, verified against its manifest. Hub executable SHA-256:
+`3293c30528418fbede3074fe0ecae2beb0ac5e68b192c69991268426eefc0c90`.
+It runs only a new isolated loopback Hub, not the production ld service.
+Private evidence/logs remain under `.mesh/release-071/`.
+
+The successful compatibility run is recorded at
+`.mesh/release-071/npm-071-hub-070-browser.json` and reproduces with:
+
+```sh
+CODEX_MESH_PLAYWRIGHT_MODULE=/home/chh/.npm/_npx/31e32ef8478fbf80/node_modules/playwright \
+  .mesh/venv/bin/python scripts/probe-npm-install.py \
+  --tarball artifacts/npm/balababa-codex-mesh-0.7.1.tgz \
+  --hub-binary .mesh/release-071/hub-0.7.0 \
+  --evidence .mesh/release-071/npm-071-hub-070-browser-repeat.json \
+  --systemd --browser-enrollment
+```
+
+All **72** checks pass with `mock_model=false`: real global/npx installation,
+both service backends, actual native interface probes, real browser approval and
+reauthorization, no manual directory prompt/configuration, unchanged setup while
+joined, absent legacy directory handling, rejected changed setup while joined,
+real MCP join/query/send/automatic wake/reply (**899**)/inbox/leave, bounded
+native file access and remote create, symlink escape rejection, last-member
+project revocation, and permission/pending-state doctor repair. Hub live version
+remains 0.7.0 before and after client setup. Fixture cleanup has no warnings.
+
+This new evidence remains a local test with two isolated Nodes, not a production
+or physical multi-machine rollout. Migration/restart and archive/unarchive scope
+gaps from the preceding source snapshot still apply. No daily Codex/Mesh Node,
+ld Hub, authentication state or private native history is changed by this test.
+Actual npm publication and fresh registry verification are separate next steps.

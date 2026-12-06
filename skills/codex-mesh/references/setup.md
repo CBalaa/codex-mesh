@@ -1,4 +1,4 @@
-# Host setup for packaged Mesh 0.7.0
+# Host setup for packaged Mesh 0.7.1
 
 The Skill supplies instructions; MCP performs actions; a persistent local Node
 receives messages and wakes explicitly enrolled native sessions. Installing or
@@ -7,11 +7,11 @@ loading this Skill does not enroll anything.
 A host operator installs the authorized npm package (or its local release tarball),
 then runs `codex-mesh setup` and `codex-mesh doctor`. Setup needs a running owning
 ordinary Codex daemon and a reachable authenticated Hub. Setup does not configure
-project directories in the current source. An explicit session join grants that
+project directories starting with client 0.7.1. An explicit session join grants that
 session's canonical working directory for remote project access; native sandbox
 and approval policies remain unchanged. A destination needs a joined session
-before a peer can create another session in its project. This source change is
-unreleased; the published 0.7.0 package still has the old directory prompt.
+before a peer can create another session in its project. The older 0.7.0 package
+still has the directory prompt; this client update requires no Hub upgrade.
 The CLI prints a link and confirmation code. On the trusted browser, the user logs
 into their own account (or an explicitly authorized compatible management Token),
 returns to the activation link, verifies the code and approves. This binds the new
@@ -46,7 +46,7 @@ supported reload or a new session. Do not call mesh_join merely to diagnose an
 installation. Doctor checks readiness without inference or enrollment.
 
 For an npm/npx MCP entry, first complete host setup, then use the exact authorized
-package version with `npx --yes --package=<package>@0.7.0 codex-mesh mcp --socket
+package version with `npx --yes --package=<package>@0.7.1 codex-mesh mcp --socket
 /private/mesh/mcp.sock`. The Node remains in stable managed storage. The package
 name is `@balababa/codex-mesh` under the maintainer personal scope; registry
 installation requires publication of that version. Do not install the unrelated unscoped `codex-mesh` package.

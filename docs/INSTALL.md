@@ -1,12 +1,13 @@
 # npm installation and ordinary Codex setup
 
-This guide covers npm and source release **0.7.0**.
+This guide covers npm client release **0.7.1**.
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-The npm package and matching Linux x86_64 GNU Hub binary are distributed as
-version 0.7.0 and GitHub Release v0.7.0 respectively.
+This client release removes setup's manual project-directory configuration.
+The existing Linux x86_64 GNU Hub binary remains available in GitHub Release
+v0.7.0; no Hub upgrade is required for client 0.7.1.
 The unrelated unscoped `codex-mesh` package is not this implementation.
 
 Starting with client 0.7.0, setup/doctor use actual daemon interface probes and
@@ -62,7 +63,7 @@ actual required interfaces; daemon version strings do not determine admission.
 Install the published release:
 
 ```sh
-npm install -g @balababa/codex-mesh@0.7.0
+npm install -g @balababa/codex-mesh@0.7.1
 codex-mesh setup
 codex-mesh doctor
 ```
@@ -208,7 +209,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.7.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.7.1.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 
@@ -332,10 +333,10 @@ checks remain in force. A successful probe confirms interface recognition, not
 every parameter, notification or execution semantic; real MCP/wake integration
 tests are still required to establish behavior for a new daemon.
 
-## Unreleased: session-derived project scope
+## Session-derived project scope (0.7.1)
 
-This is an unpublished source change, not the behavior of the published 0.7.0
-package. It requires a future client release, not a Hub upgrade.
+This client change starts with 0.7.1. The older 0.7.0 package retains its
+directory prompt. Compatible Hubs can remain on their existing version.
 
 Setup no longer prompts for, saves or validates project directories; `--allow-dir`
 is removed. Old saved `allowed`/`allowed_directories` settings are ignored rather

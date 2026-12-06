@@ -40,14 +40,14 @@ Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加�
 
 ## 快速开始
 
-> 开发中、尚未发布：setup 的手工目录配置已改为从显式加入会话的 cwd 确定访问范围。已发布的 npm `0.7.0` 仍有旧目录提示；新行为需后续客户端发版，Hub 无需更新。
+> 客户端 `0.7.1` 取消 setup 的手工目录配置，改为从显式加入会话的 cwd 确定访问范围。旧客户端 `0.7.0` 仍有目录提示；现有 Hub `0.7.0` 可以继续使用，无需更新。
 
 ```sh
 # 服务端（详见下文"部署服务端"）
 docker compose up -d --build
 
 # 客户端：每台已装 Codex 的机器
-npm install -g @balababa/codex-mesh@0.7.0
+npm install -g @balababa/codex-mesh@0.7.1
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -68,7 +68,7 @@ codex
 ### 1. 安装
 
 ```sh
-npm install -g @balababa/codex-mesh@0.7.0
+npm install -g @balababa/codex-mesh@0.7.1
 ```
 
 包内含预编译 Rust 二进制、启动器和 Skill。npm 包名是 `@balababa/codex-mesh`，命令是 `codex-mesh`。
