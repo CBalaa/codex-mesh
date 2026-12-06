@@ -1,9 +1,10 @@
 # Measured test report
 
-Current scope, **2026-12-05**: the standalone management TUI launcher is removed;
-Hub/web, Node, ordinary Codex MCP/Skill and native routing infrastructure remain.
-The removal validation is recorded in the final dated section. Earlier TUI runs
-are historical evidence and do not describe current command availability.
+Current scope, **2026-12-06**: 0.5.1 adds explicit saved-credential
+reauthorization; its final dated section records the measured acceptance. The
+standalone management TUI launcher remains removed; Hub/web, Node, ordinary Codex
+MCP/Skill and native routing infrastructure remain. Earlier TUI runs are
+historical evidence and do not describe current command availability.
 
 The initial cluster status below was recorded on **2026-12-04**. This report
 separates measured native/runtime capabilities from full project acceptance;
@@ -1376,3 +1377,50 @@ resolution and is explicitly not accepted as registry verification.
 
 No production Hub, installed daily Codex or remote Node was upgraded by these
 publication checks. No container image was pushed to a registry.
+
+
+## 2026-12-06 — 0.5.1 saved-credential reauthorization
+
+Scope: saved default Node Token rejection, explicit browser reauthorization and
+Node UUID recovery. No protocol change is introduced; Hub and clients still enforce
+the same exact release version, now 0.5.1.
+
+| Check | Measured result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed |
+| `cargo test --workspace --locked` | **53 passed, 0 failed, 1 conditionally ignored** |
+| `cargo build --release --locked` | Passed |
+| `npm test` | **22/22 passed** on final 0.5.1 versions |
+| Native patch replay | 8 patches and 70 upstream files matched |
+| Compose validation | Both default and existing-host-Caddy configurations passed |
+| Docker image | Built locally and returned `codex-mesh 0.5.1`; image ID `sha256:e1eb3ed7ca00827358101856adadf636adfb1166d18ce69e094988ce28842971` |
+| Package inspection | 13 allowlisted files, no lifecycle scripts/runtime dependencies; manifest digest matched the bundled executable; 21 README relative links exist |
+
+Release executable SHA-256:
+`4cb6a9456342720ef4200a06a20ed2525ee5eeab996797e85de643d7ee01cb28`.
+The GitHub asset copy passed its basename SHA-256 sidecar. Final npm tarball
+SHA-256 is `9a5f30f0c8b91ea7e19a5a98cc2638c701be245036fe4cdd28f39bd51eed4469`;
+local npm SHA-1 is `17bc6bdb7c244572d00f2bf85a9ad184ee43a9ec`.
+
+The exact tarball passed **58/58 checks**, evidence
+`.mesh/npm-install-051.json`, with `mock_model=false`. In addition to the prior
+global/npx, systemd/process, management, recovery and genuine model workflow, the
+run used `mesh.delete_node` on only the isolated test Node to produce a genuine
+saved-token HTTP 401. It verified:
+
+- non-interactive setup failed without a reauthorization prompt or Token change;
+- declining the interactive prompt retained the old Token and created no pending
+  enrollment;
+- accepting performed a second real Chromium approval and completed setup;
+- the replacement Token differed, remained mode 0600, and the authenticated new
+  Node UUID replaced the old saved UUID;
+- doctor recovered and an explicit stale `--node-id` was still rejected;
+- genuine model join/query/send, automatic wake, result 899, inbox/leave and empty
+  Hub membership after cleanup all passed.
+
+The test fixture reported no cleanup notes. Only two new isolated native threads
+were used; no private/development session was inspected. No production Hub,
+remote Node, daily Codex installation or unrelated service was changed. No new
+three-machine or production-domain acceptance was performed. The Docker image was
+local-only, not pushed to a registry.

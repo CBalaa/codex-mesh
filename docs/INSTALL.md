@@ -1,13 +1,13 @@
 # npm installation and ordinary Codex setup
 
-Source release version: **0.5.0** (npm, Rust binary and Skill metadata).
+Source release version: **0.5.1** (npm, Rust binary and Skill metadata).
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-Version 0.5.0 is published to npm and the matching Linux x86_64 GNU Hub binary
-is attached to GitHub Release v0.5.0 (verified on 2026-12-05). Upgrade the Hub
-deliberately before connecting 0.5.0 nodes.
+Version 0.5.1 is published to npm and the matching Linux x86_64 GNU Hub binary
+is attached to GitHub Release v0.5.1 (verified on 2026-12-06). Upgrade the Hub
+deliberately before connecting 0.5.1 nodes.
 The unrelated unscoped `codex-mesh` package is not this implementation.
 
 ## Supported runtime
@@ -23,12 +23,12 @@ acceptance target. The daemon must already be running and normally authenticated
 Install the published release:
 
 ```sh
-npm install -g @balababa/codex-mesh@0.5.0
+npm install -g @balababa/codex-mesh@0.5.1
 codex-mesh setup
 codex-mesh doctor
 ```
 
-The x86_64 Hub binary is available from GitHub Release `v0.5.0`; verify it with
+The x86_64 Hub binary is available from GitHub Release `v0.5.1`; verify it with
 the attached `.sha256` file before installing it on the server.
 
 Installation itself has no lifecycle hook, never joins a session and never
@@ -105,10 +105,19 @@ local setup check fails. Timeout, denial or missing permission produces an error
 not a successful installation. Doctor points to incomplete onboarding. For a hard
 process termination, follow the stale setup-lock instructions below before retry.
 
-Existing saved node credentials are reused. Explicit `--node-token-file` uses the
-file workflow. Non-interactive setup without saved/file credentials fails with
-instructions rather than waiting for browser input. A Hub without browser
-authorization support must be upgraded, or use the file workflow.
+Existing saved node credentials are reused and checked against the selected Hub.
+If the default saved credential receives HTTP 401, interactive setup asks before
+starting browser reauthorization (`y`/`yes`; the default is no). Declining keeps
+the old Token unchanged. Explicit token files and non-interactive setup still fail
+without prompting; network errors, unsafe files and Hub/package version mismatches
+do not trigger reauthorization. A replacement Token is written atomically only
+after its authenticated admission succeeds. Its authenticated Node UUID becomes
+the saved identity; an explicit mismatched `--node-id` remains an error.
+
+Explicit `--node-token-file` uses the file workflow. Non-interactive setup without
+saved/file credentials fails with instructions rather than waiting for browser
+input. A Hub without browser authorization support must be upgraded, or use the
+file workflow.
 
 Setup uses the existing ordinary Codex and discovers its owning daemon; it does
 not start, replace or restart Codex. If another independently owned server is
@@ -160,7 +169,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.5.0.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.5.1.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 

@@ -35,7 +35,7 @@ Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加�
 docker compose up -d --build
 
 # 客户端：每台已装 Codex 的机器
-npm install -g @balababa/codex-mesh@0.5.0
+npm install -g @balababa/codex-mesh@0.5.1
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -56,7 +56,7 @@ codex
 ### 1. 安装
 
 ```sh
-npm install -g @balababa/codex-mesh@0.5.0
+npm install -g @balababa/codex-mesh@0.5.1
 ```
 
 包内含预编译 Rust 二进制、启动器和 Skill。npm 包名是 `@balababa/codex-mesh`，命令是 `codex-mesh`。
@@ -77,6 +77,8 @@ codex-mesh setup
 4. 终端自动保存本机独立节点凭据，继续安装后台 Node、MCP 和 Skill
 
 管理 Token **不会**保存到本机，浏览器授权只是签发本机自己的节点凭据。授权链接 10 分钟有效；中断后重跑 setup 可续接。
+
+如果已有节点 Token 被当前 Hub 返回 401，setup 会询问是否重新授权；输入 `y` 或 `yes` 才继续，直接回车会保留旧 Token。显式指定 Token 文件、非交互模式、网络错误和版本不匹配不会触发该提示。
 
 ### 3. 自检
 
@@ -163,7 +165,7 @@ Hub 是**纯基础设施**：不需要安装 Codex、不需要登录模型、不
 
 ### 方式一：Docker Compose（推荐）
 
-Docker 配置随 GitHub 源码 Release 分发，不包含在 npm 运行包内。先下载或克隆与客户端相同的 `v0.5.0` 源码标签，再执行以下命令。
+Docker 配置随 GitHub 源码 Release 分发，不包含在 npm 运行包内。先下载或克隆与客户端相同的 `v0.5.1` 源码标签，再执行以下命令。
 
 Hub 强制只监听 loopback。容器方案让 Hub 监听容器内 `127.0.0.1:9010`，由共享网络命名空间的 Caddy 终止 TLS 并对外提供 80/443。**Hub 的 9010 端口不发布到宿主机。**
 

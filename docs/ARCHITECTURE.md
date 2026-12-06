@@ -153,7 +153,13 @@ and exact request path before opening them.
 
 Pending client records survive clean interruption; unclean termination retains
 the existing explicit stale-lock repair. File-based and saved-node credentials
-remain supported. Non-interactive setup never waits for human browser approval.
-Exact Hub/package release checks remain in place (protocol version 1); clients
-and Hub must be deliberately upgraded to the same release. No public deployment,
-publication or ordinary daemon restart is an implicit part of upgrading packages.
+remain supported. If the default saved Node Token receives HTTP 401, interactive
+setup offers browser reauthorization with a default-negative confirmation. The
+old Token remains until a replacement has authenticated and been atomically
+saved. Explicit token files, non-interactive setup, transport failures and version
+mismatches never enter this prompt. The authenticated grant determines the Node
+UUID after reauthorization and recovery; an explicit `--node-id` is still checked.
+Non-interactive setup never waits for human browser approval. Exact Hub/package
+release checks remain in place (protocol version 1); clients and Hub must be
+deliberately upgraded to the same release. No public deployment, publication or
+ordinary daemon restart is an implicit part of upgrading packages.

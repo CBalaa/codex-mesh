@@ -108,11 +108,11 @@ async def run(args):
             return proc.wait()==0 and 'setup ready' in text
         finally:os.close(master)
 
-    def interactive_browser(cli,env,hub_url,workspace,skills,manager_token):
+    def interactive_browser(cli,env,hub_url,workspace,skills,manager_token,reauthorization=False,accept=True):
         master,slave=os.openpty()
         argv=[str(cli),'setup','--hub',hub_url,'--node-name','npm-b','--allow-dir',str(workspace),'--codex',codex,'--service','process','--skills-dir',str(skills)]
         proc=subprocess.Popen(argv,env={**env,'DISPLAY':'','WAYLAND_DISPLAY':''},stdin=slave,stdout=slave,stderr=slave,close_fds=True)
-        os.close(slave);output='';answered=set();approved=False;end=time.monotonic()+120
+        os.close(slave);output='';answered=set();approved=False;reauth_answered=False;end=time.monotonic()+120
         prompts=['Hub URL [','Node UUID [','Allowed project directory [']
         try:
             while time.monotonic()<end:
@@ -123,16 +123,19 @@ async def run(args):
                     for prompt in prompts:
                         if prompt in output and prompt not in answered and ': ' in output[output.index(prompt):]:
                             os.write(master,b'\n');answered.add(prompt)
+                    if reauthorization and 'Reauthorize this machine in the browser? [y/N]:' in output and not reauth_answered:
+                        os.write(master,b'y\n' if accept else b'n\n');reauth_answered=True
                     match=re.search(r'http://127\.0\.0\.1:\d+/activate/[A-Za-z0-9_-]+',output)
                     if match and not approved:
                         approved=True
-                        report=runtime/'browser-enrollment.json'
+                        report=runtime/('browser-reauthorization.json' if reauthorization else 'browser-enrollment.json')
                         command(['node',ROOT/'scripts/probe-browser-enrollment.mjs','--url',match.group(),'--token-file',manager_token,'--evidence',report],timeout=60)
-                        check('RealBrowserApproval',json.loads(report.read_text())['passed'])
+                        check('RealBrowserReauthorization' if reauthorization else 'RealBrowserApproval',json.loads(report.read_text())['passed'])
                 if proc.poll() is not None:break
             if proc.poll() is None:proc.terminate();proc.wait(timeout=5);raise TimeoutError('browser setup did not finish')
-            if proc.wait()!=0:raise RuntimeError('browser setup failed: '+output[-2000:])
-            return subprocess.CompletedProcess(argv,0,output,'')
+            code=proc.wait()
+            if code!=0 and not (reauthorization and not accept):raise RuntimeError('browser setup failed: '+output[-2000:])
+            return subprocess.CompletedProcess(argv,code,output,'')
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
             os.close(master)
@@ -226,6 +229,23 @@ async def run(args):
             command(setup,env,timeout=90)
             check(name+'RepeatedSetupKeepsProcess',service_pid(json.loads((mesh/'installation.json').read_text()),env)==before)
             if name=='b':check('InteractiveSetupReusesSafeDefaults',interactive_repeat(cli,env))
+            if name=='b' and args.browser_enrollment:
+                old_token=(mesh/'node.token').read_bytes();old_id=node['id']
+                removed=stock.helpers.rpc(port,admin,'mesh.delete_node',{'node_id':old_id})
+                check('RevokeOnlySavedTestNodeCredential',removed['credential_revoked'] and removed['node_id']==old_id)
+                rejected=command(setup,env,check_exit=False,timeout=90)
+                check('NonInteractiveRejectedCredentialDoesNotPrompt',rejected.returncode!=0 and 'HTTP 401' in rejected.stderr and 'Reauthorize' not in rejected.stderr and (mesh/'node.token').read_bytes()==old_token)
+                declined=await asyncio.to_thread(interactive_browser,cli,env,hub_url,workspace,ch/'skills',hubdir/'admin.token',True,False)
+                check('DeclinedReauthorizationPreservesOldCredential',declined.returncode!=0 and 'Reauthorize this machine in the browser? [y/N]:' in declined.stdout and (mesh/'node.token').read_bytes()==old_token and not (mesh/'enrollment.json').exists())
+                result=await asyncio.to_thread(interactive_browser,cli,env,hub_url,workspace,ch/'skills',hubdir/'admin.token',True,True)
+                check('AcceptedReauthorizationSetupReady',result.returncode==0 and 'setup ready' in result.stdout)
+                installed=json.loads((mesh/'installation.json').read_text());new_token=(mesh/'node.token').read_bytes()
+                check('ReauthorizationRotatesCredentialAndNodeIdentity',new_token!=old_token and installed['nodeId']!=old_id and (mesh/'node.token').stat().st_mode&0o777==0o600)
+                check('ReauthorizedDoctorReady',json.loads(command([cli,'doctor','--json'],env).stdout)['ok'])
+                mismatch=command(setup+['--node-id',old_id],env,check_exit=False,timeout=90)
+                check('ExplicitNodeIdMismatchStillRejected',mismatch.returncode!=0 and 'Node UUID does not match' in mismatch.stderr)
+                (hubdir/'b.token').write_bytes(new_token);(hubdir/'b.token').chmod(0o600)
+                node.update({'id':installed['nodeId'],'installed':installed})
             client=await stock.stock_client(Path(daemon['socketPath']),args.timeout);clients.append(client);node['client']=client
             skills=await client.call('skills/list',{'cwds':[str(workspace)],'forceReload':True})
             matching=[s for row in skills['data'] for s in row.get('skills',[]) if s['name']=='codex-mesh']

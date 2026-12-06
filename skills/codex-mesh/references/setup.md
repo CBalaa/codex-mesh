@@ -1,4 +1,4 @@
-# Host setup for packaged Mesh 0.5.0
+# Host setup for packaged Mesh 0.5.1
 
 The Skill supplies instructions; MCP performs actions; a persistent local Node
 receives messages and wakes explicitly enrolled native sessions. Installing or
@@ -11,7 +11,9 @@ provided per-node token file for scripts), and allowed project directories.
 The CLI prints a link and confirmation code; the human approves on a trusted
 browser and the CLI saves independent node credentials automatically. Never ask
 for a management Token through model tools or store it in a project.
-Machine authorization does not enroll this Codex session.
+Machine authorization does not enroll this Codex session. If an existing saved
+Node Token receives HTTP 401, interactive setup asks before browser reauthorization;
+declining preserves it. Explicit/non-interactive credential failures never prompt.
 
 ```sh
 codex-mesh setup --non-interactive --hub http://127.0.0.1:19010 \
@@ -30,7 +32,7 @@ supported reload or a new session. Do not call mesh_join merely to diagnose an
 installation. Doctor checks readiness without inference or enrollment.
 
 For an npm/npx MCP entry, first complete host setup, then use the exact authorized
-package version with `npx --yes --package=<package>@0.5.0 codex-mesh mcp --socket
+package version with `npx --yes --package=<package>@0.5.1 codex-mesh mcp --socket
 /private/mesh/mcp.sock`. The Node remains in stable managed storage. The package
 name is `@balababa/codex-mesh` under the maintainer personal scope; registry
 installation requires publication of that version. Do not install the unrelated unscoped `codex-mesh` package.

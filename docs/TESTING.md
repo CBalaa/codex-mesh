@@ -369,7 +369,7 @@ cargo build --release --locked
 npm run pack:release
 CODEX_MESH_PLAYWRIGHT_MODULE=/absolute/path/to/playwright \
   .mesh/venv/bin/python scripts/probe-npm-install.py \
-  --tarball artifacts/npm/balababa-codex-mesh-0.5.0.tgz \
+  --tarball artifacts/npm/balababa-codex-mesh-0.5.1.tgz \
   --evidence .mesh/npm-install-NEW-RUN.json \
   --browser-enrollment --systemd
 ```
@@ -377,7 +377,9 @@ CODEX_MESH_PLAYWRIGHT_MODULE=/absolute/path/to/playwright \
 This uses isolated global/npx installations, new private HOME/CODEX_HOME daemons,
 real Chromium approval, managed Node services and real model turns on new test
 threads only. It checks repeated interactive setup, including the saved node
-display-name prompt, MCP tools, messaging/wake, inbox/leave and recovery. It does
+display-name prompt, revoked saved-Token reauthorization (decline, accept, real
+Chromium approval, Token/Node UUID rotation and explicit UUID mismatch), MCP tools,
+messaging/wake, inbox/leave and recovery. It does
 not inspect private sessions, replace the daily Codex or upgrade the public Hub.
 Use a new evidence path for every run and retain failed evidence separately.
 

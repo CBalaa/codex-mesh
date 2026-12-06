@@ -1,11 +1,12 @@
 # Progress
 
-Current scope, 2026-12-05: the 0.5.0 npm/GitHub release is published with web
-sessions and management deletion, setup node names, container deployment and
-an existing-host-Caddy option. The standalone `codex-mesh tui` launcher remains
+Current scope, 2026-12-06: the verified 0.5.1 patch candidate adds an explicit
+interactive reauthorization path when a saved Node Token receives HTTP 401.
+The 0.5.0 release remains the published baseline until the 0.5.1 publication
+record below is complete. The standalone `codex-mesh tui` launcher remains
 removed while Hub/web, Node, ordinary Codex MCP/Skill, onboarding and native
 routing infrastructure are retained. Earlier dated entries are historical
-evidence, not new acceptance results for the release candidate.
+evidence, not new acceptance results for this release candidate.
 
 2026-12-04: project started from an empty Git repository. Original objective read
 in full. Environment survey complete (docs/ENVIRONMENT.md). Upstream source fetched
@@ -867,3 +868,35 @@ command and was rejected as invalid registry evidence, not counted as a pass.
 No Docker registry image was published and no 0.5.0 remote Hub deployment was
 performed. The existing `ld` Hub remains operator-managed; upgrading it and its
 clients is a separate deliberate action.
+
+
+## 2026-12-06 — 0.5.1 saved-credential reauthorization candidate
+
+Interactive setup now offers default-negative browser reauthorization only when
+its default saved Node Token receives HTTP 401 from the selected Hub. Declining,
+an explicit token file, non-interactive setup, transport errors and version
+mismatches do not silently replace credentials. The old Token remains until the
+replacement is authenticated and atomically saved. Authenticated grant identity
+now determines the saved Node UUID, including post-approval recovery; an explicit
+mismatched `--node-id` is still rejected. Existing enrolled/active-work deferral
+is unchanged.
+
+Final source passed formatter, warning-denied locked Clippy, **53 Rust tests plus
+one conditional ignore**, **22 npm tests**, release build and all eight patches /
+70 upstream files. Both Compose modes validated and the local Docker image
+reported `codex-mesh 0.5.1` (image ID
+`sha256:e1eb3ed7ca00827358101856adadf636adfb1166d18ce69e094988ce28842971`).
+Release executable SHA-256 is
+`4cb6a9456342720ef4200a06a20ed2525ee5eeab996797e85de643d7ee01cb28`.
+
+The exact final 13-file npm tarball has SHA-256
+`9a5f30f0c8b91ea7e19a5a98cc2638c701be245036fe4cdd28f39bd51eed4469`
+and SHA-1 `17bc6bdb7c244572d00f2bf85a9ad184ee43a9ec`. Its isolated global/npx,
+systemd/process Node, real Chromium and genuine model acceptance passed **58/58**
+checks (`.mesh/npm-install-051.json`). The new checks revoked only the isolated
+Node grant, observed real HTTP 401, proved non-interactive/declined attempts kept
+the old Token, approved reauthorization in Chromium, verified Token/UUID rotation,
+doctor readiness and explicit UUID-mismatch rejection. Real model join, query,
+send, automatic wake, numeric result 899, inbox, leave and Hub cleanup all passed.
+No production Hub or daily Codex installation was changed; no remote deployment or
+container registry publication is implied by this candidate.
