@@ -7,8 +7,9 @@ The authorized publication is complete. npm returned
 authorization. The first attempt to open a browser on this headless host failed;
 the replacement command used `--browser=false`, without changing authentication
 requirements. The registry initially returned 404 while processing, then exposed
-0.7.3 on visibility attempt 7. No repeated publish or dist-tag-only workaround
-was used. `latest` now points to **0.7.3**.
+0.7.3 on visibility attempt 7. After npm accepted publication, no republish or
+dist-tag-only workaround was used during registry propagation. `latest` now
+points to **0.7.3**.
 
 | Independent publication check | Result | Ignored evidence |
 | --- | --- | --- |
