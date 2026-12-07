@@ -1,5 +1,44 @@
 # Measured test report
 
+## 2026-12-07 — npm 0.7.3 and GitHub Release publication verification
+
+The authorized publication is complete. npm returned
+`+ @balababa/codex-mesh@0.7.3` with exit 0 after the user completed browser
+authorization. The first attempt to open a browser on this headless host failed;
+the replacement command used `--browser=false`, without changing authentication
+requirements. The registry initially returned 404 while processing, then exposed
+0.7.3 on visibility attempt 7. No repeated publish or dist-tag-only workaround
+was used. `latest` now points to **0.7.3**.
+
+| Independent publication check | Result | Ignored evidence |
+| --- | --- | --- |
+| Public npm metadata, SHA-1/SHA-512 integrity, downloaded archive/binary/manifest/Skill, fresh isolated global and npx installations | 19/19 | `.mesh/release-073/registry-verification.json` |
+| Public/latest GitHub Release, exact asset set, anonymous binary/checksum downloads, executable version, remote tag commit and fix ancestry | 10/10 | `.mesh/release-073/github-verification.json` |
+
+The public npm archive has SHA-256
+`c73653e1aee20e013ad7261e63074bc83a600a993c5ce482368af49fbc95fbc1`,
+identical to the 99/99 new-Hub and 72/72 original-Hub test candidate. Both fresh
+registry installs report `codex-mesh 0.7.3`, expose `--migrate-stock` and
+`--reset-node`, omit `--allow-dir`, and contain the matching binary and Skill.
+Only temporary prefixes/caches were used; the daily CLI/Node/MCP was not migrated.
+
+GitHub Release `v0.7.3` is public/latest at
+`https://github.com/CBalaa/codex-mesh/releases/tag/v0.7.3`, published at
+**2026-12-07 06:57:51 UTC**. The annotated remote tag resolves to release commit
+`3c84acb3e62dbc85ca9316ecde8580a4d79c5320`, which includes fix commit `45bd79d`.
+Two assets are attached: `codex-mesh-0.7.3-linux-x86_64-gnu` and its `.sha256`
+sidecar. Anonymous downloads match the candidate binary SHA-256
+`8e2e5ae9f64cd72e5f20e74c025903b9e3e44be068974ca85d3c562760390e69`;
+the downloaded executable reports 0.7.3. No container image was published.
+
+This is publication, not production deployment or daily-host recovery. The old
+stock service remains active at PID **2367010**. On a verified legacy stock
+installation, the operator still needs `setup --migrate-stock`, followed by doctor
+and a supported MCP/client reload; active/enrolled-work guards remain. Hub 0.7.0
+is compatible with the npm client, but hiding unused browser-authorization Nodes
+and fixing unknown activity dates requires deploying Hub 0.7.3. No ld service,
+production state, credentials, native Codex daemon or unrelated process changed.
+
 ## 2026-12-07 — Exact 0.7.3 npm/GitHub release candidate
 
 The user authorized npm and GitHub publication. All versioned Rust/npm/Skill

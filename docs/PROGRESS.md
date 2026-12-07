@@ -1,14 +1,17 @@
 # Progress
 
-Release 0.7.3 ready for publication, **2026-12-07**: the user authorized npm
-publication and a GitHub Release. The exact 0.7.3 archive passes the new-Hub
-stock migration/systemd/browser/native-child matrix **99/99**, unchanged Hub
-0.7.0 compatibility **72/72**, and packaging checks **17/17**. Rebuilt-Hub web
-checks pass **14/14** plus **30/30** real Chromium assertions. Rust **71 passed,
-1 opt-in ignored**; npm **39 passed**; formatter, warning-denied Clippy, release
-build and npm publish dry-run pass. Registry publication, remote push/tag and
-release asset verification are still pending. No daily Node migration or
-production Hub deployment is included in this release operation.
+Release **0.7.3 published and independently verified, 2026-12-07**: npm `latest`
+is 0.7.3 and GitHub Release `v0.7.3` is public/latest with the Linux GNU binary
+and SHA-256 sidecar. Source/tag point to `3c84acb`; the preceding fix commit is
+included. Public npm metadata/download and fresh isolated global/npx checks pass
+**19/19**; public GitHub release, anonymous asset download/checksum and tag checks
+pass **10/10**. Both downloads match the tested artifacts. Exact-candidate
+acceptance: new-Hub stock migration/systemd/browser/native-child **99/99**,
+unchanged Hub 0.7.0 **72/72**, package **17/17**, web **14/14** plus Chromium
+**30/30**, Rust **71 passed, 1 opt-in ignored**, npm **39 passed**; formatter,
+warning-denied Clippy, release build and publish dry-run pass. The user completed
+npm's per-publication browser authorization. No daily Node migration or ld Hub
+deployment was performed; the website fix still needs a deliberate Hub update.
 
 Fixes verified before the release bump, **2026-12-07**: guarded migration from the legacy stock
 Node/MCP/Skill, non-enrolling per-thread status and independent native subagent
