@@ -267,6 +267,42 @@ its reported `setup.lock`, and rerun. Do not delete runtime databases to repair 
 installation. Failed setup may leave a **managed** Node running; doctor and the
 pending record identify it, and rerun repairs it without creating a second Node.
 
+### Legacy stock installation migration (unreleased)
+
+The published 0.7.2 npm command can coexist with a 0.1.0 stock background Node
+and MCP registration. Removing an old CLI symlink or reinstalling npm does not
+update that service, its MCP executable or its installed Skill. In particular,
+the old backend can still reject joining with `path outside canonical directory
+allowlist`; do not work around this by allowlisting `/` or changing Codex policy.
+The unreleased doctor reports this mismatch even if browser authorization is also
+pending. After installing a release containing this fix, migrate explicitly:
+
+```sh
+codex-mesh setup --migrate-stock
+codex-mesh doctor
+```
+
+Migration recognizes only the original owned/marked stock installation, verifies
+its checksum, identity, socket, unit and process, reuses its per-node credential,
+and privately backs up the old configuration/Skill. It stops/disables only the
+verified old Mesh Node, not the owning Codex daemon or any other Mesh service.
+Enrolled or active sessions still defer the switch. Leave in the original sessions
+first, or explicitly add `--reset-node` to detach verified-idle memberships and
+preserve their old Mesh state separately. Unknown ownership/active/unverifiable
+sessions fail closed. Unmanaged registrations/Skills are not overwritten.
+Reload existing Codex clients after MCP registration changes; an already-running
+client may retain the old adapter. Do not delete the preserved legacy binary,
+state or backup while any old client still refers to it.
+
+### Native subagents and status (unreleased)
+
+`mesh_get_status {}` can inspect the calling thread's membership and local
+connectivity without enrolling it or listing peers. Discovery, inbox and messages
+still require `mesh_join {}`. Native subagents and side conversations use the same
+tools, with their own trusted native IDs and independent explicit enrollment.
+For an explicitly delegated Mesh task the child should join before communicating;
+it must never send using a parent's ID. A status-only request does not autojoin.
+
 ### Local membership recovery (0.7.2)
 
 The published npm 0.7.1 package has a local health-count bug: its enrolled count
@@ -334,6 +370,13 @@ Agent/Node removal. Agent removal requires an online Node; Node removal revokes
 its credential and Hub records. Neither removes native Codex history. For verified HTTPS domain
 access, Caddy reverse proxy, external checks and current privilege prerequisites,
 see [PUBLIC_HUB.md](PUBLIC_HUB.md). HTTP remains loopback-only.
+
+The unreleased Hub hides never-connected credential/authorization reservations
+from machine discovery, including existing zero-activity `browser-<request-id>`
+rows. Genuine offline machines remain visible; unknown activity displays `—`.
+This is not an automatic credential revocation or deletion of native histories.
+The Hub must be updated to obtain this server-side fix; a compatible older Hub
+continues to work with the client but retains its old discovery behavior.
 
 ## Daemon interface checks
 

@@ -454,7 +454,7 @@ impl Hub {
 
     fn nodes_value(&self, account: &str) -> Result<Value> {
         let db = self.db.lock().map_err(|_| anyhow!("database lock"))?;
-        let mut stmt = db.prepare("SELECT node_id,name,hostname,home_dir,metadata,online,last_seen,generation FROM nodes WHERE account_id=?1 ORDER BY name,node_id")?;
+        let mut stmt = db.prepare("SELECT node_id,name,hostname,home_dir,metadata,online,last_seen,generation FROM nodes n WHERE account_id=?1 AND (last_seen>0 OR EXISTS(SELECT 1 FROM agents a WHERE a.account_id=n.account_id AND a.node_id=n.node_id)) ORDER BY name,node_id")?;
         let rows = stmt.query_map([account],|r| {
             let metadata: String=r.get(4)?;
             Ok(json!({"node_id":r.get::<_,String>(0)?,"node_name":r.get::<_,String>(1)?,"hostname":r.get::<_,String>(2)?,"home_dir":r.get::<_,String>(3)?,"capabilities":serde_json::from_str::<Value>(&metadata).unwrap_or(Value::Null),"connection_status":if r.get::<_,bool>(5)? {"online"} else {"offline"},"last_seen_at":r.get::<_,i64>(6)?,"generation":r.get::<_,i64>(7)?}))
@@ -839,7 +839,6 @@ impl Hub {
         actor.client()?;
         let node = required(p, "node_id")?;
         Uuid::parse_str(node).context("node_id must be a persistent UUID")?;
-        self.resolve_node(&actor.credential.account_id, node)?;
         self.revoke_node_connection(&actor.credential.account_id, node)
             .await;
         let result = (|| -> Result<Value> {
@@ -1954,7 +1953,7 @@ async fn socket_connection(hub: Arc<Hub>, credential: Credential, socket: WebSoc
                 Ok(db) => db,
                 Err(_) => return,
             };
-            if db.execute("UPDATE nodes SET generation=generation+1,online=1,last_seen=?1 WHERE account_id=?2 AND node_id=?3",params![now(),credential.account_id,node]).is_err(){return;}
+            if db.execute("UPDATE nodes SET generation=generation+1,online=0 WHERE account_id=?1 AND node_id=?2",params![credential.account_id,node]).is_err(){return;}
             match db.query_row(
                 "SELECT generation FROM nodes WHERE account_id=?1 AND node_id=?2",
                 params![credential.account_id, node],
@@ -2291,11 +2290,40 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|n| n["node_id"] == id)
+                .all(|n| n["node_id"] != id)
         );
+        assert!(
+            hub.db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM nodes WHERE account_id=?1 AND node_id=?2)",
+                    params![crate::accounts::LEGACY_ACCOUNT, id],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap()
+        );
+        let original = std::fs::read(&grants).unwrap();
         std::fs::write(&grants, "invalid partial document").unwrap();
         let mut headers = HeaderMap::new();
         headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        assert!(hub.authenticate(&headers).is_none());
+        std::fs::write(&grants, original).unwrap();
+        let manager = Actor {
+            credential: Credential {
+                role: "client".into(),
+                node_id: None,
+                ..hub.credentials[0].clone()
+            },
+            generation: None,
+            controller: None,
+        };
+        let removed = hub
+            .delete_node(&manager, &json!({"node_id":id}))
+            .await
+            .unwrap();
+        assert_eq!(removed["credential_revoked"], true);
+        assert_eq!(removed["removed_agents"], 0);
         assert!(hub.authenticate(&headers).is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -2516,6 +2544,7 @@ mod tests {
     #[tokio::test]
     async fn native_only_client_cannot_forward_peer_control_operations() {
         let (hub, node, _) = fixture();
+        join(&hub, &node);
         let actor = Actor {
             credential: Credential {
                 account_id: legacy_account(),
@@ -2789,6 +2818,21 @@ mod tests {
     #[tokio::test]
     async fn hello_uses_setup_display_name_instead_of_credential_label() {
         let (hub, actor, _) = fixture();
+        assert!(
+            hub.nodes_value(crate::accounts::LEGACY_ACCOUNT)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        hub.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE nodes SET generation=1 WHERE account_id=?1 AND node_id=?2",
+                params![actor.credential.account_id, actor.node_id().unwrap()],
+            )
+            .unwrap();
         let (tx, _rx) = mpsc::channel(1);
         let (revoke, _revoked) = watch::channel(false);
         hub.nodes.write().await.insert(
@@ -2818,6 +2862,23 @@ mod tests {
             hub.nodes_value(crate::accounts::LEGACY_ACCOUNT).unwrap()[0]["node_name"],
             "chosen-host"
         );
+        hub.disconnect(&actor.credential.account_id, actor.node_id().unwrap(), 1)
+            .await;
+        let nodes = hub.nodes_value(crate::accounts::LEGACY_ACCOUNT).unwrap();
+        assert_eq!(nodes.as_array().unwrap().len(), 1);
+        assert_eq!(nodes[0]["node_name"], "chosen-host");
+        assert_eq!(nodes[0]["connection_status"], "offline");
+        assert!(nodes[0]["last_seen_at"].as_i64().unwrap() > 0);
+    }
+
+    #[test]
+    fn legacy_nodes_with_agents_remain_visible_without_a_timestamp() {
+        let (hub, actor, _) = fixture();
+        join(&hub, &actor);
+        let nodes = hub.nodes_value(crate::accounts::LEGACY_ACCOUNT).unwrap();
+        assert_eq!(nodes.as_array().unwrap().len(), 1);
+        assert_eq!(nodes[0]["node_id"], actor.node_id().unwrap());
+        assert_eq!(nodes[0]["last_seen_at"], 0);
     }
 
     #[tokio::test]

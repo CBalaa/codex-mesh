@@ -140,3 +140,12 @@ test('unauthenticated dashboard leaves Mesh data hidden and returns to login', a
   assert.equal(current.get('node-list').children.length, 0);
   assert.equal(state.calls.length, 0);
 });
+
+test('missing or invalid node activity never renders the Unix epoch or an invalid date', async () => {
+  for (const timestamp of [0, -1, null, undefined, '0', 1e20]) {
+    const state = fixture({count: 0}); state.nodes[0].last_seen_at = timestamp;
+    const current = page(state); await current.start();
+    const metadata = current.get('node-list').children[0].children[0].children[1];
+    assert.equal(metadata.children[3].textContent, '最近活动：—');
+  }
+});

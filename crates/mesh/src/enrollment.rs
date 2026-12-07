@@ -663,6 +663,22 @@ mod tests {
         assert_eq!(result["status"], "approved");
         assert_eq!(result["node_id"], application["node_id"]);
         assert_eq!(
+            super::super::node_check(
+                State(hub.clone()),
+                headers("node-token-secret-of-at-least-32-characters"),
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+        assert!(
+            hub.nodes_value(crate::accounts::LEGACY_ACCOUNT)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
             complete(State(hub.clone()), Path(id.clone()), headers(&claim_secret))
                 .await
                 .status(),

@@ -118,7 +118,42 @@ access. Leaving/archiving revokes that session's contribution; native sandbox an
 approval validation remains unchanged. A Node advertises the informational
 `project_scope: enrolled_session_cwd` capability rather than a configured list.
 
+Unreleased stock migration explicitly adopts only the verified original stock
+installation: matching binary hash, MCP socket/Node identity, private configuration
+and credential, marked Skill, and matching managed systemd unit/process. npm CLI
+installation alone never switches an old Node/MCP. `setup --migrate-stock` reuses
+the credential/state and privately backs up configuration/Skill before stopping
+and disabling only that verified legacy Node. Existing enrollment/active-work
+guards still apply; deliberate `--reset-node` additionally verifies native idle
+metadata and isolates the old Mesh state. Codex itself is never restarted.
+If the verified stock Node does not expose the health interface, migration checks
+only its explicitly enrolled native IDs with `includeTurns:false` instead; active,
+unverified or unreachable metadata still blocks the switch. It does not infer
+interface support from a version string or ignore a general health failure.
+A pending migration can repair the exact old MCP registration using its private
+verified source backup, provided the old unit remains inactive. This does not
+authorize overwriting an unrelated registration or taking over a revived Node.
+
+Local `mesh_get_status` accepts a trusted native ID that is loaded by the owning
+daemon without enrolling, resuming, remembering or publishing it. Unenrolled
+status exposes only that thread's membership and local connectivity, not peers or
+private histories. Discovery, inbox and messaging still require explicit join.
+Native subagents, forks and side conversations use their own MCP `threadId`;
+they can explicitly join independently and never inherit a parent's identity or
+membership. A delegated Mesh task authorizes the child's own explicit join;
+merely querying status or spawning a child does not.
+
 ## Hub web management
+
+Unreleased discovery excludes credential-only Node reservations: a never-connected
+browser approval or admission probe is not a machine. A successful hello supplies
+the real display metadata/last-seen time; opening a WebSocket alone does not mark
+an unused credential as a live machine. Previously connected offline Nodes, and
+legacy Nodes that own Agents, remain visible. Reservations and their credentials
+remain revocable and count toward admission limits. No schema migration or data
+deletion is needed to hide old zero-activity placeholders. The dashboard renders
+unknown/nonpositive/invalid activity as `—`, never the Unix epoch. These discovery
+and dashboard changes require an updated Hub, independent of client compatibility.
 
 Hub embeds HTML/CSS/JavaScript at `/`, `/dashboard.css`, `/dashboard.js`. Public
 assets contain no metadata or credentials. `POST /v1/web/session` validates a

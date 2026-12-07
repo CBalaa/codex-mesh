@@ -9,6 +9,7 @@ import {spawn, spawnSync, execFileSync} from 'node:child_process';
 import {createInterface} from 'node:readline/promises';
 import {browserEnrollment, pendingEnrollment} from './enrollment.mjs';
 import {daemonCapabilities, validateHubCompatibility} from './compatibility.mjs';
+import {readStockInstall, backupStockInstall, verifyStockUnit, isStockSkill, matchesStockMcp} from './stock-install.mjs';
 
 const marker='Managed by codex-mesh npm setup';
 const home=()=>path.resolve(process.env.CODEX_MESH_HOME || path.join(os.homedir(),'.local/share/codex-mesh/npm'));
@@ -89,7 +90,7 @@ export function localHealth(socket) {
   return new Promise((resolve,reject)=>{
     const c=net.createConnection(socket);let text='';
     c.setTimeout(3000);c.on('connect',()=>c.write(JSON.stringify({op:'health'})+'\n'));
-    c.on('data',b=>{text+=b;if(text.length>65536){c.destroy();reject(new Error('Invalid Node health response'));}else if(text.includes('\n')){c.end();try{const r=JSON.parse(text.split('\n')[0]);if(r.error)throw new Error('Node health rejected');resolve(r.result);}catch(e){reject(e);}}});
+    c.on('data',b=>{text+=b;if(text.length>65536){c.destroy();reject(new Error('Invalid Node health response'));}else if(text.includes('\n')){c.end();try{const r=JSON.parse(text.split('\n')[0]);if(r.error){const error=new Error('Node health rejected');if(r.error==='native thread ID required')error.code='MESH_HEALTH_UNSUPPORTED';throw error;}resolve(r.result);}catch(e){reject(e);}}});
     c.on('timeout',()=>{c.destroy();reject(new Error('Node health timeout'));});c.on('error',reject);c.on('end',()=>{if(!text)reject(new Error('Node health response missing'));});
   });
 }
@@ -121,7 +122,12 @@ function serviceAlive(state) {
 async function stopService(state) {
   if(state.service==='systemd') {
     const unit=managedUnitPath(state);
-    if(!fs.readFileSync(unit,'utf8').startsWith('# '+marker))throw new Error('Refusing to stop an unmanaged service');
+    if(state.stockSource) {
+      verifyStockUnit(state.stockMigration);
+      const pid=Number(command('systemctl',['--user','show',state.unit,'--property=MainPID','--value']));
+      const current=pid&&procInfo(pid);
+      if(pid&&(!current||current.exe!==fs.realpathSync(state.binary)||!current.cmd.includes(state.nodeConfig)))throw new Error('Legacy Node process ownership does not match; refusing to stop it');
+    } else if(!fs.readFileSync(unit,'utf8').startsWith('# '+marker))throw new Error('Refusing to stop an unmanaged service');
     command('systemctl',['--user','stop',state.unit]);
   } else if(ownedProcess(state.process)) {
     process.kill(state.process.pid,'SIGTERM');
@@ -155,7 +161,7 @@ function options(args) {
   const o={};
   const names={'--hub':'hub','--token-file':'tokenFile','--node-token-file':'tokenFile','--admin-token-file':'adminTokenFile','--node-id':'nodeId','--node-name':'nodeName','--codex':'codex','--daemon-socket':'daemonSocket','--service':'service','--skills-dir':'skillsDir'};
   for(let i=0;i<args.length;i++){
-    const a=args[i];if(a==='--skip-daemon-version-check'||a==='--check-daemon-version'){if(o.skipDaemonVersionCheck!==undefined)throw new Error('Choose only one daemon version policy flag');o.skipDaemonVersionCheck=a==='--skip-daemon-version-check';continue;}if(['--non-interactive','--manager','--help','--json','--reset-node'].includes(a)){o[a.slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=true;continue;}
+    const a=args[i];if(a==='--skip-daemon-version-check'||a==='--check-daemon-version'){if(o.skipDaemonVersionCheck!==undefined)throw new Error('Choose only one daemon version policy flag');o.skipDaemonVersionCheck=a==='--skip-daemon-version-check';continue;}if(['--non-interactive','--manager','--help','--json','--reset-node','--migrate-stock'].includes(a)){o[a.slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=true;continue;}
     if(!names[a]||!args[i+1]||args[i+1].startsWith('--'))throw new Error(`Unknown or missing option ${a}; see codex-mesh setup --help`);
     o[names[a]]=args[++i];
   }return o;
@@ -181,7 +187,15 @@ async function setup(o,context) {
     throw new Error(`Interrupted setup lock; verify no setup is running, remove ${lock}, and rerun (pending state is repairable)`);
   }
   try {
-    const file=path.join(root,'installation.json');const old=fs.existsSync(file)?json(file):null;
+    const file=path.join(root,'installation.json');let old=fs.existsSync(file)?json(file):null;
+    if(o.migrateStock&&(o.manager||old&&!old.stockMigration))throw new Error('--migrate-stock requires a verified legacy stock Node or its saved npm migration');
+    if(o.nonInteractive&&!o.manager&&!o.migrateStock&&!o.tokenFile&&!fs.existsSync(path.join(root,'node.token'))&&!pendingEnrollment(root)?.authorized)throw new Error('Non-interactive setup requires --node-token-file FILE or a saved credential. Run interactive setup to authorize this machine in a browser.');
+    const codex=o.manager?null:absoluteProgram(o.codex||old?.codex||'codex');
+    const current=o.manager?null:mcp(codex);
+    if(o.migrateStock&&!old) {
+      old=readStockInstall(current,{skillsDir:o.skillsDir||process.env.CODEX_MESH_SKILLS_DIR});
+      if(path.resolve(old.root)===root)throw new Error('Legacy and npm installation directories must be separate');
+    } else if(!old&&current)throw new Error('Existing mesh MCP registration is not managed by npm setup. Updating npm alone does not update its running Node, MCP or Skill. For a verified legacy stock installation run setup --migrate-stock; otherwise preserve or explicitly remove the existing registration. No Node was changed.');
     if(o.resetNode&&(!old||o.manager))throw new Error('--reset-node requires an existing Node installation and cannot be used with --manager');
     const managerFile=path.join(root,'management.json');const managerSaved=fs.existsSync(managerFile)?json(managerFile):null;
     const pending=o.nonInteractive||o.manager?null:pendingEnrollment(root);
@@ -204,7 +218,7 @@ async function setup(o,context) {
       write(path.join(root,'admin.token'),token+'\n');write(path.join(root,'management.json'),{version:context.version,hub,tokenFile:path.join(root,'admin.token')});
       console.log('Management configuration saved. Run codex-mesh agents. No session enrolled.');return;
     }
-    const tokenFile=path.resolve(o.tokenFile||path.join(root,'node.token'));
+    const tokenFile=path.resolve(o.tokenFile||old?.stockTokenFile||path.join(root,'node.token'));
     const validateGrant=grant=>validateHubCompatibility(grant,context.version);
     let token,grant;
     const authorize=async()=>{
@@ -228,7 +242,6 @@ async function setup(o,context) {
     }
     const nodeId=o.nodeId||grant.node_id;
     if(nodeId!==grant.node_id)throw new Error('Node UUID does not match this node credential (management tokens cannot join)');
-    const codex=absoluteProgram(o.codex||old?.codex||'codex');
     const d=daemon(codex,o.daemonSocket);
     await daemonCapabilities(context.binary,d.socket);
     const service=o.service||old?.service||'systemd';if(!['systemd','process'].includes(service))throw new Error('--service must be systemd or process');
@@ -242,23 +255,37 @@ async function setup(o,context) {
     const replaceState=o.resetNode||old&&old.nodeId!==nodeId;
     const stateDir=replaceState?path.join(root,'state-'+crypto.randomUUID()):old?.stateDir||previousNode?.state_dir||path.join(root,'state');
     const state={root,version:context.version,packageName:JSON.parse(fs.readFileSync(path.join(context.packageRoot,'package.json'))).name,status:'pending',hub,nodeId,nodeName:o.nodeName||old?.nodeName||os.hostname(),codex,daemonSocket:d.socket,projectScope:'enrolled_session_cwd',service,skillsDir,binary,stateDir,socket:path.join(root,'mcp.sock'),nodeConfig:path.join(root,'node.json'),unit:'codex-mesh-'+crypto.createHash('sha256').update(root).digest('hex').slice(0,12)+'.service'};
-    const current=mcp(codex);
-    if(current&&!matchesMcp(current,old||state))throw new Error('Existing mesh MCP registration is unmanaged; preserve it or explicitly remove it before setup');
+    if(current&&!matchesMcp(current,old||state)) {
+      if(old?.status!=='pending'||!matchesStockMcp(current,old.stockMigration))throw new Error('Existing mesh MCP registration is unmanaged; preserve it or explicitly remove it before setup');
+      if(serviceAlive({service:'systemd',unit:old.stockMigration.unit}))throw new Error('Legacy Node became active during interrupted migration; preserve it and finish its work before resuming. No service was changed.');
+    }
     const target=path.join(skillsDir,'codex-mesh');
-    if(fs.existsSync(target)&&(!fs.existsSync(path.join(target,'.codex-mesh-npm'))||fs.lstatSync(target).isSymbolicLink()))throw new Error('Existing codex-mesh Skill is unmanaged; move it aside explicitly before setup');
+    const stockSkill=(old?.stockSource||old?.stockMigration?.backup&&old.stockMigration.skill===target)&&isStockSkill(target);
+    if(fs.existsSync(target)&&(!fs.existsSync(path.join(target,'.codex-mesh-npm'))||fs.lstatSync(target).isSymbolicLink())&&!stockSkill)throw new Error('Existing codex-mesh Skill is unmanaged; move it aside explicitly before setup');
     const node={node_id:nodeId,node_name:state.nodeName,hub_url:hub.replace(/^http:/,'ws:').replace(/^https:/,'wss:'),token_file:path.join(root,'node.token'),state_dir:stateDir,codex,app_server_endpoint:'unix://'+d.socket,stock_message_input:true,local_mcp_socket:state.socket,auto_wake:true,max_auto_wakes:20};
     const different=o.resetNode||!old||old.binary!==binary||!fs.existsSync(state.nodeConfig)||JSON.stringify(json(state.nodeConfig))!==JSON.stringify(node)||readToken(path.join(root,'node.token'))!==token||old.service!==service;
     let running=old&&serviceAlive(old);
-    if(old&&(running&&different||o.resetNode||old.nodeId!==nodeId)) {
-      const membership=localMembership(old,context);
-      const health=running?await localHealth(old.socket):{node_id:old.nodeId,active_count:0};
+    if(old&&(old.stockSource||running&&different||o.resetNode||old.nodeId!==nodeId)) {
+      let membership=localMembership(old,context);
+      let health={node_id:old.nodeId,active_count:0};
+      if(running) {
+        try {health=await localHealth(old.socket);}
+        catch(error) {
+          if(!old.stockSource||error.code!=='MESH_HEALTH_UNSUPPORTED')throw error;
+          const verified=localMembership(old,context,'--check-idle');
+          if(verified.node_id!==old.nodeId||verified.idle!==true)throw new Error('Migration deferred: legacy Node has no health interface and its enrolled native sessions are active or could not be verified idle. The running Node was not restarted.');
+          membership=verified;
+        }
+      }
       if(membership.node_id!==old.nodeId)throw new Error('Saved Node identity does not match local state; refusing to restart it');
       verifyUpgrade(health,membership,o.resetNode);
       if(o.resetNode) {
         const verified=localMembership(old,context,'--check-idle');
         if(verified.idle!==true)throw new Error('Reset deferred: enrolled native sessions are active or could not be verified idle. Finish their work, then rerun setup --reset-node; the running Node was not restarted.');
       }
+      if(old.stockSource)state.stockMigration=backupStockInstall(old,root);
       if(running){await stopService(old);running=false;}
+      if(old.stockSource){verifyStockUnit(old.stockMigration);command('systemctl',['--user','disable',old.unit]);}
       if(replaceState) {
         const resetToken=path.join(root,'reset.token');
         write(resetToken,token+'\n');
@@ -267,13 +294,16 @@ async function setup(o,context) {
         console.log(`Previous local Mesh state preserved at ${membership.state_dir}. Setup will use fresh Mesh state; explicitly join desired native sessions afterward.`);
       }
     }
+    if(old?.stockMigration&&!state.stockMigration)state.stockMigration=old.stockMigration;
     if(old?.process&&!running&&old.service==='process'&&procInfo(old.process.pid)&&!ownedProcess(old.process))throw new Error('Saved Node PID ownership does not match; refusing to control another process');
     if(running&&old.process)state.process=old.process;
     write(file,state); // Pending until actual Node/MCP/Skill checks pass.
     write(path.join(root,'node.token'),token+'\n');write(state.nodeConfig,node);
     fs.rmSync(path.join(root,'enrollment.json'),{force:true});
+    if(stockSkill)write(path.join(target,'.codex-mesh-npm'),marker+'\n');
     if(!running)await startService(state);
     safeManagedSkill(state,path.join(context.packageRoot,'skills/codex-mesh'));
+    if(stockSkill)fs.rmSync(path.join(target,'.codex-mesh-installed'),{force:true});
     command(codex,['mcp','add','mesh','--',state.binary,'mcp','--socket',state.socket]);
     if(o.adminTokenFile) {
       const admin=readToken(path.resolve(o.adminTokenFile));await managementHubCheck(hub,admin,context.version,'setup-admin');
@@ -282,7 +312,7 @@ async function setup(o,context) {
     const checks=await inspect(state,context,false);
     const failures=checks.filter(c=>!c.ok);if(failures.length)throw new Error('Setup incomplete: '+failures.map(c=>c.name+': '+c.fix).join('; '));
     state.status='ready';write(file,state);
-    console.log(`Mesh ${context.version} setup ready (${service}). No Codex session enrolled.\nOpen ordinary codex in an allowed project, then: $codex-mesh 加入 Mesh\nRun codex-mesh doctor to check readiness.`);
+    console.log(`Mesh ${context.version} setup ready (${service}). No Codex session enrolled.\nOpen or reload ordinary codex in your project, then: $codex-mesh 加入 Mesh\nRun codex-mesh doctor to check readiness.`);
   }finally{fs.closeSync(fd);fs.rmSync(lock,{force:true});}
 }
 async function inspect(state,context,requireReady=true) {
@@ -311,6 +341,7 @@ export function savedAgentArgs(args) {
 }
 export async function main(args,context) {
   const [action,...rest]=args;const o=options(rest);
+  if(o.help&&action==='setup')console.log('Legacy stock installation: setup --migrate-stock verifies and migrates its Node, MCP and Skill, reuses its credential, and privately backs up the old configuration/Skill. It never restarts Codex. Enrolled or active sessions still block migration; add --reset-node only to deliberately detach verified-idle memberships. Updating npm alone does not update an old stock MCP/Node. Reload existing Codex clients after changing MCP registration.');
   if(o.help){console.log(`codex-mesh ${action}\nsetup [--non-interactive] --hub URL [--node-token-file FILE] [--node-id UUID]\n      [--node-name NAME] [--codex PATH] [--daemon-socket PATH] [--service systemd|process]\n      [--skills-dir DIR] [--admin-token-file FILE] [--reset-node]\nsetup --manager [--non-interactive] --hub URL --admin-token-file FILE\ndoctor [--json]\nFirst interactive setup asks for a node display name (default: hostname), then prints a browser authorization link; use your existing authorized management token in the browser. If the saved node token receives HTTP 401, interactive setup offers browser reauthorization; declining preserves the old token.\nScripted setup requires a saved credential or --node-token-file FILE; --node-name defaults to the hostname; never pass token values. CODEX_MESH_HOME isolates Mesh state.\nProject access follows explicitly joined native sessions and their canonical working directories. Setup does not ask for or validate project directories; remote creates require an already joined project on the destination. Native sandbox and approval policies remain unchanged.\nDefault systemd user service survives terminals; process backend is explicitly opt-in and needs setup after reboot.\nSetup and doctor probe required daemon interfaces without session access or inference; daemon versions are informational. Deprecated --skip-daemon-version-check and --check-daemon-version are accepted but cannot bypass interface checks.\nHub compatibility requires the same major version and Mesh protocol 1, including for 0.x releases.\nUpgrade: install new npm version, leave Mesh sessions, rerun setup; compatible Hub releases do not need an upgrade. No install hooks restart services.\nRecovery: setup --reset-node deliberately detaches all old local memberships after verifying their native sessions are idle using metadata only. Previous Mesh state stays in its original private directory; new state starts empty and requires explicit rejoin. Active or unverified sessions still block reset. Deleting a Node on the website does not clear local membership. Doctor --json reports local enrolled, archived and left counts.`);return;}
   if(o.skipDaemonVersionCheck!==undefined)console.error('Daemon version flags are deprecated; required daemon interface checks always run.');
   if(action==='setup')return setup(o,context);
@@ -321,7 +352,18 @@ export async function main(args,context) {
   }else if(fs.existsSync(path.join(root,'enrollment.json'))) {
     try {const enrollment=pendingEnrollment(root);checks=[{name:'browser authorization',ok:false,fix:`Authorization is incomplete${enrollment.expires_at&&enrollment.expires_at*1000<Date.now()?' (approval deadline passed)':''}; rerun interactive codex-mesh setup --hub ${hubUrl(enrollment.hub)} to resume or request approval again.`}];}
     catch {checks=[{name:'browser authorization',ok:false,fix:'Saved authorization is invalid or has unsafe permissions; inspect private enrollment.json and rerun setup.'}];}
-  }else checks=[{name:'configuration',ok:false,fix:'Run codex-mesh setup (or setup --manager for management-only use).'}];
+  }else {
+    checks=[{name:'configuration',ok:false,fix:'Run codex-mesh setup (or setup --manager for management-only use).'}];
+  }
+  if(!fs.existsSync(file)&&!fs.existsSync(path.join(root,'management.json'))) {
+    try {
+      const current=mcp(absoluteProgram('codex'));
+      if(current) {
+        const legacy=readStockInstall(current,{skillsDir:process.env.CODEX_MESH_SKILLS_DIR});
+        checks.push({name:'legacy MCP/Node',ok:false,details:{cli_version:context.version,adapter_version:command(legacy.binary,['--version']),binary:legacy.binary,socket:legacy.socket},fix:'The npm CLI and legacy MCP/Node are separate installations; the old Node can still enforce its manual directory allowlist. Run setup --migrate-stock to migrate safely, then reload Codex. Enrolled/active native sessions are preserved unless you explicitly request a verified-idle --reset-node.'});
+      }
+    } catch(error) {checks.push({name:'existing MCP inspection',ok:false,fix:error.message+'; Preserve unmanaged registrations/Skills; no service was changed.'});}
+  }
   if(o.json)console.log(JSON.stringify({version:context.version,ok:checks.every(c=>c.ok),checks},null,2));
   else for(const c of checks)console.log(`${c.ok?'OK':'FAIL'} ${c.name}${c.details?' — '+JSON.stringify(c.details):''}${c.fix?' — '+c.fix:''}`);
   if(checks.some(c=>!c.ok))process.exitCode=1;

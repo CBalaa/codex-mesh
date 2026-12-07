@@ -65,6 +65,8 @@ def probe_setup_name(root, origin, entered, expected):
     root.mkdir(mode=0o700)
     environment = os.environ.copy()
     environment["CODEX_MESH_HOME"] = str(root)
+    codex_home = root / "codex"; codex_home.mkdir(mode=0o700)
+    environment["CODEX_HOME"] = str(codex_home)
     environment.pop("DISPLAY", None)
     environment.pop("WAYLAND_DISPLAY", None)
     module = (ROOT / "npm/lib/onboarding.mjs").as_uri()
@@ -148,9 +150,10 @@ async def run(args):
             else:
                 raise TimeoutError("isolated Hub readiness")
             activation_name = "activation-with-saved-session"
+            activation_token = secrets.token_urlsafe(48)
             status, activation = http(origin, "/v1/enrollment/start", body={
                 "node_name": activation_name, "hostname": "activation-host",
-                "token_sha256": hashlib.sha256(secrets.token_bytes(32)).hexdigest(),
+                "token_sha256": hashlib.sha256(activation_token.encode()).hexdigest(),
                 "claim_sha256": hashlib.sha256(secrets.token_bytes(32)).hexdigest(),
             })
             check("ActivationRequestCreated", status == 200)
@@ -160,6 +163,7 @@ async def run(args):
             agent_delete = str(uuid.uuid4())
             agent_name = "delete-me"
             async with suppress_close(connect(f"ws://127.0.0.1:{port}/v1/node", additional_headers={"Authorization": "Bearer " + node_token}, proxy=None)) as websocket:
+                check("SocketWithoutHelloDoesNotAdvertiseCredential", http(origin, "/v1/rpc", manager, {"id": "before-hello", "method": "mesh.list_nodes", "params": {}})[1]["result"] == [])
                 async def call(request_id, method, params):
                     await websocket.send(json.dumps({"id": request_id, "method": method, "params": params}))
                     response = json.loads(await asyncio.wait_for(websocket.recv(), 5))
@@ -224,6 +228,9 @@ async def run(args):
             check("CredentialFileEntryActuallyRemoved", all(entry.get("node_id") != node_id for entry in grants) and any(entry["name"] == "manager" for entry in grants))
             database = sqlite3.connect(root / "hub.sqlite")
             check("HubMetadataActuallyRemoved", database.execute("SELECT count(*) FROM nodes").fetchone()[0] == 0 and database.execute("SELECT count(*) FROM agents").fetchone()[0] == 0)
+            check("UnusedBrowserApprovalAuthenticatesWithoutAdvertisingPhantomNode", http(origin, "/v1/node/check", activation_token)[0] == 200 and http(origin, "/v1/rpc", manager, {"id": "unused-browser-grant", "method": "mesh.list_nodes", "params": {}})[1]["result"] == [])
+            status, removed = http(origin, "/v1/rpc", manager, {"id": "revoke-unused-browser-grant", "method": "mesh.delete_node", "params": {"node_id": activation["node_id"]}})
+            check("HiddenReservationCanStillBeExplicitlyRevoked", status == 200 and removed["result"]["credential_revoked"] and http(origin, "/v1/node/check", activation_token)[0] == 401)
             database.close()
             result["passed"] = all(result["checks"].values())
         except Exception as error:

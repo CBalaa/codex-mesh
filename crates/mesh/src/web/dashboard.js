@@ -67,7 +67,8 @@
       metadata.append(element('span', '', '主机：' + text(node.hostname)));
       metadata.append(element('span', node.connection_status === 'online' ? 'state online' : 'state', text(node.connection_status)));
       metadata.append(element('span', '', `${owned.length} 个 Agent`));
-      metadata.append(element('span', '', '最近活动：' + (Number.isFinite(node.last_seen_at) ? new Date(node.last_seen_at * 1000).toLocaleString() : '—')));
+      const activity = new Date(node.last_seen_at * 1000);
+      metadata.append(element('span', '', '最近活动：' + (Number.isFinite(node.last_seen_at) && node.last_seen_at > 0 && Number.isFinite(activity.getTime()) ? activity.toLocaleString() : '—')));
       head.append(metadata);
       const actions = element('div', 'row node-actions'), toggle = element('button', 'secondary', collapsed.has(node.node_id) ? '展开' : '收起');
       toggle.type = 'button'; toggle.setAttribute('aria-expanded', String(!collapsed.has(node.node_id)));

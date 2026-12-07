@@ -1,5 +1,105 @@
 # Measured test report
 
+## 2026-12-07 — Unreleased legacy/subagent/discovery regressions
+
+The new source fixes three reported issues; it does **not** describe the public
+0.7.2 package or claim the user's running services have already been repaired.
+Source versions remain 0.7.2 for isolated candidate tests; no version was published.
+The older release and acceptance sections remain historical evidence.
+
+### Read-only diagnosis
+
+`.mesh/fixes-20261207/live-diagnosis.json` records the npm CLI at **0.7.2**, global
+MCP adapter at **0.1.0**, and unchanged original stock Node PID **2367010**. Exact
+local membership is **0 enrolled, 6 left**. The reported unexpected browser
+Node UUID and request UUID both match the local staged approved enrollment.
+No token/digest/claim secret or private native history is printed in this evidence.
+The old stock backend, not current session-derived scope code, emits the literal
+canonical-allowlist rejection. The website entry is that unfinished authorization's
+Node reservation, not a native Agent (it contains zero Agents).
+
+### Commands and results
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| `cargo fmt --all --check` | Passed | Current source |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Passed | Current source |
+| `cargo test --locked --workspace` | 71 passed, 1 opt-in native test ignored | `.mesh/fixes-20261207/rust-tests.log` |
+| `npm test` | 39 passed | `.mesh/fixes-20261207/npm-tests.log` |
+| Real npm/global+npx, stock migration, systemd/process, browser authorization/reauthorization, native MCP/model/child and project-scope matrix with updated Hub | 98/98 | `.mesh/fixes-20261207/native-migration-4.json` |
+| Final-candidate stock migration, interrupted-MCP recovery and repeated setup/doctor | 33/33 | `.mesh/fixes-20261207/migration-final-2.json` |
+| Pre-recovery-tightening candidate native/model/child matrix with original Hub 0.7.0 | 72/72; Hub unchanged | `.mesh/fixes-20261207/hub-070.json` |
+| Real isolated web/HTTP/WebSocket fixture | 14/14 | `.mesh/fixes-20261207/web-final.json` |
+| Real Chromium dashboard/accounts/authorization assertions | 30/30 | `browser_checks` in the same web evidence |
+
+Native integration uses unmodified owning Codex **0.174.0**, real provider
+inference (`gpt-6.1-sol`), new isolated `HOME`/`CODEX_HOME` and private test Nodes.
+Only fixture threads are created/read. Authentication/provider settings are
+referenced read-only; no daily daemon is restarted, session imported or history
+copied. Web acceptance uses a real Hub/browser with fixture-owned synthetic Node
+transport; the actual native Nodes and child identities are verified separately
+by the model matrices. No production credentials or services are used for them.
+
+Migration reproduces the exact rejection with a copy of the genuine stock 0.1.0
+binary. An enrolled fixture defers migration before backup/config/service changes
+and retains the exact old PID. After explicit leave, the same previously rejected
+native thread joins successfully on the migrated Node. Identity, credential and
+state are preserved, the old Skill/config backup is private, only the unique
+fixture stock unit is disabled, repeated migration keeps the new PID, and the
+owning daemon survives. A simulated interrupted pending migration with the exact
+old MCP registration repairs itself without restarting the new Node; disabled,
+unmanaged or checksum/backup ownership mismatches cannot qualify for this recovery.
+General health failures do not qualify for the missing-
+interface fallback; unknown ownership, checksum, identity, socket, marker,
+permission and symlink mismatches are rejected by npm regressions.
+
+Actual model-spawned native children use status without joining, then explicitly
+join, identify themselves, send a uniquely marked cross-Node result/notify and
+leave. Native parent/source metadata confirms they are real children. Sender ID
+is the child, never the parent; tool-call order is verified; leaving the child
+preserves parent membership and removes only the child's advertisement. Unjoined
+status reveals no peers, discovery still requires join, and random unloaded IDs
+cannot query status. Rust tests also reject model-supplied parent/sender identities.
+
+Web acceptance verifies that authenticated unused browser approval and a socket
+without hello create no visible machine, actual hello supplies the display name,
+registered offline Nodes remain visible, missing timestamps never show 1970, and
+an exact hidden reservation can still be explicitly revoked. No schema migration,
+bulk deletion, allowlist-to-`/` workaround or native permission relaxation is used.
+
+### Artifact scope and remaining gaps
+
+Final local candidate archive SHA-256:
+`1091f641b787dd0f479c529e7c3a758b6cf293517be18267d9b81826c93e01d0`.
+The 33-check final stock migration/interrupted-MCP recovery used this exact archive.
+The Hub 0.7.0 matrix and earlier 32-check migration used archive
+`71a5ca2ee1090890a7c18218f915385349f37719ae3cdea2afbd315a0cd2b27e`,
+before only the added pending-migration recovery of its verified original MCP.
+The 98-check new-Hub matrix used archive
+`839d7e3e8be25a7b967b9205cb440683d79d8d36c924429f71f31fd2ea9cb4a1`,
+before the legacy-fallback membership re-snapshot and pending-MCP recovery
+tightenings; the 33-check final migration rerun covers both changes. The shared tested Rust
+binary SHA-256 is
+`93ddb06b442cdf1f262a49ce87a8984a5b492eb0b77432d5323d90ed1772eccf`.
+The original published archive is preserved unchanged at SHA-256
+`5e7c1a19d446faf795850baafe8f146774728e2056f654242c055c9bf5003e4b`.
+
+Earlier unsuccessful fixture runs remain in the same ignored evidence directory:
+the first attempted resume before the test thread had a persisted native turn;
+subsequent runs exposed the stock backend's absent health operation. The fixture
+now creates genuine harmless turns, and product migration verifies exact native
+membership metadata rather than bypassing the health/admission guards.
+
+The standard Rust suite still ignores its opt-in native runtime test; real native
+coverage above is separate, not a claim that every Codex frontend/version or the
+user's already-open side conversation was exercised. Reloading native MCP clients
+and upgrading the affected daily Node remain operator/release steps. The live
+Node/MCP/Skill, pending authorization and installed Codex remain untouched. The
+new client works with Hub 0.7.0, but the website/discovery fix requires updating
+the Hub. ld sudo requires an operator password, so its production database was
+not inspected or edited. No npm publish, Git push, GitHub Release or production
+Hub deployment occurred during this work.
+
 Current scope, **2026-12-06**: the user-authorized 0.7.0 npm/GitHub release is
 published and independently verified, with daemon interface probes and same-major
 Hub compatibility (protocol 1, including 0.x). The 0.6.0 multi-account isolation,

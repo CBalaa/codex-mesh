@@ -4,6 +4,12 @@ The Skill supplies instructions; MCP performs actions; a persistent local Node
 receives messages and wakes explicitly enrolled native sessions. Installing or
 loading this Skill does not enroll anything.
 
+Unreleased source changes also let `mesh_get_status {}` report this thread's local
+membership/connectivity without joining. Native subagents and side conversations
+can use Mesh with their own explicit `mesh_join {}`; parent membership is never
+inherited. Discovery, inbox and sending still require joining. Do not autojoin
+for a status-only request.
+
 A host operator installs the authorized npm package (or its local release tarball),
 then runs `codex-mesh setup` and `codex-mesh doctor`. Setup needs a running owning
 ordinary Codex daemon and a reachable authenticated Hub. Setup does not configure
@@ -63,3 +69,13 @@ idle. It preserves the old Mesh state directory and creates empty state without
 stopping ordinary Codex or automatically rejoining any thread. The published
 0.7.1 package does not contain this flag. Do not join a session just to make
 leave available; unjoined leave is idempotent in 0.7.2.
+
+For an old stock installation, updating the npm command alone may leave a 0.1.0
+Node/MCP and its manual allowlist running. The unreleased doctor diagnoses this
+separately and `setup --migrate-stock` performs a verified, guarded migration with
+private configuration/Skill backups and the original credential. This flag is
+not in the published 0.7.2 package. Never broaden a legacy allowlist to `/`.
+Reload the native client after switching MCP registrations. Enrolled/active
+sessions still block migration unless a deliberate verified-idle reset is used.
+The separate Hub fix hiding never-connected browser authorization placeholders
+requires updating the Hub; same-major compatibility does not backport features.

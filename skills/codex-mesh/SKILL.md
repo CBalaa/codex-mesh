@@ -17,12 +17,26 @@ You do not need to inspect the Mesh repository to use it.
    If absent, report that MCP is unavailable in this session. The host operator
    must register the local adapter; see [setup](references/setup.md). Do not
    replace Codex or attempt a CLI/operator-token fallback.
-2. When the user asks to connect/join/use Mesh, call `mesh_join` with `{}`.
-   It explicitly enrolls **only this native thread**. Even discovery/inbox calls
-   currently require joining first. Loading this skill alone does not enroll.
+2. For a status-only request, call `mesh_get_status` with `{}`. It reports this
+   thread's membership/connectivity without enrolling or exposing other sessions.
+   When the user asks to connect/join/use Mesh, call `mesh_join` with `{}`.
+   It explicitly enrolls **only this native thread**. Discovery, inbox and
+   messaging require joining first. Loading this skill alone does not enroll.
 3. Use `mesh_whoami`, `mesh_list_nodes`, `mesh_list_agents`, or `mesh_get_status`
    as needed. Resolve recipients from the enrolled-agent list. Prefer the exact
    native `session_id`; clarify ambiguous names instead of guessing.
+
+## Subagents and side conversations
+
+Native subagents, forks and side conversations can use the same MCP tools, but
+each has its own native thread ID and independent membership. A parent's join
+does not enroll its children. If the current user's task or an explicitly
+delegated task asks this child to communicate through Mesh, call `mesh_join`
+with `{}` in the child before discovery, inbox or send calls. Do not stop at
+"explicit mesh_join is required first"; perform that explicit join when the task
+authorizes Mesh use. A status-only request does not authorize automatic joining.
+Never supply the parent's ID as the sender or enroll unrelated children. Leaving
+the child does not leave the parent; leaving the parent does not leave the child.
 
 ## Send and receive
 

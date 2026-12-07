@@ -158,6 +158,88 @@ async def run(args):
             return 'path outside explicitly joined session projects' in str(error)
         return False
 
+    async def migrate_stock(node, setup, daemon):
+        legacy=node['root'].parent/'legacy-stock';legacy.mkdir(mode=0o700)
+        legacy_binary=legacy/'codex-mesh';shutil.copyfile(args.stock_binary,legacy_binary);legacy_binary.chmod(0o700)
+        legacy_socket=legacy/'mcp.sock'
+        allowed=legacy/'old-project';allowed.mkdir(mode=0o700)
+        legacy_config=legacy/'config.json'
+        unit_name='codex-mesh-stock-regression-'+uuid.uuid4().hex[:12]+'.service'
+        unit=original_home/'.config/systemd/user'/unit_name
+        node['stock_unit']=unit
+        stock.helpers.private_json(legacy_config,{'node_id':node['id'],'node_name':'legacy-fixture','hub_url':hub_url.replace('http:','ws:'),'token_file':str(hubdir/'a.token'),'state_dir':str(legacy/'state'),'codex':codex,'app_server_endpoint':'unix://'+daemon['socketPath'],'stock_message_input':True,'local_mcp_socket':str(legacy_socket),'allowed_directories':[str(allowed)],'auto_wake':False})
+        stock.helpers.private_json(legacy/'installation.json',{'binary':str(legacy_binary),'binary_sha256':hashlib.sha256(legacy_binary.read_bytes()).hexdigest(),'node_id':node['id'],'socket':str(legacy_socket),'unit':unit_name})
+        target=node['home']/'skills/codex-mesh';target.mkdir(parents=True,mode=0o700)
+        old_skill='---\nname: codex-mesh\ndescription: Legacy stock fixture\n---\nLegacy instructions retained in the migration backup.\n'
+        stock.helpers.private_write(target/'SKILL.md',old_skill)
+        stock.helpers.private_write(target/'.codex-mesh-installed','Managed by scripts/install-stock-skill.py\n')
+        stock.helpers.private_write(unit,f'# Managed by Codex Mesh stock host setup.\n[Unit]\nDescription=Isolated stock migration fixture\n[Service]\nType=simple\nUMask=0077\nEnvironment="PATH={os.environ["PATH"]}"\nEnvironment="CODEX_HOME={node["home"]}"\nExecStart={legacy_binary} node --config {legacy_config}\n[Install]\nWantedBy=default.target\n')
+        command(['systemctl','--user','daemon-reload'],node['env'])
+        command(['systemctl','--user','enable','--now',unit_name],node['env'])
+        async def legacy_ready():return legacy_socket.exists() and any(item['node_id']==node['id'] and item['connection_status']=='online' for item in stock.helpers.rpc(port,admin,'mesh.list_nodes'))
+        await until(legacy_ready,'legacy stock Node')
+        original_pid=int(command(['systemctl','--user','show',unit_name,'-p','MainPID','--value'],node['env']).stdout)
+        command([codex,'mcp','add','mesh','--',legacy_binary,'mcp','--socket',legacy_socket],node['env'])
+        node['env']['CODEX_MESH_SKILLS_DIR']=str(node['home']/'skills')
+        diagnosis=command([cli,'doctor','--json'],node['env'],check_exit=False)
+        check('DoctorIdentifiesLegacyMcpInsteadOfNpmVersion',any(item['name']=='legacy MCP/Node' and 'migrate-stock' in item['fix'] for item in json.loads(diagnosis.stdout)['checks']))
+        refused=command(setup,node['env'],check_exit=False,timeout=90)
+        check('LegacyRequiresExplicitMigration',refused.returncode!=0 and 'migrate-stock' in refused.stderr and not (node['root']/'installation.json').exists())
+        client=await stock.stock_client(Path(daemon['socketPath']),args.timeout);clients.append(client)
+        blocked=(await client.call('thread/start',{'cwd':str(node['workspace']),'model':args.model,'approvalPolicy':'on-request','sandbox':'read-only'}))['thread']['id']
+        evidence['threads'].append(blocked)
+        client.thread=blocked;await client.turn('Reply exactly: isolated legacy allowlist fixture. Do not use tools.')
+        try:await stock.local_call(legacy_socket,blocked,'mesh_join')
+        except RuntimeError as error:check('ReproducedLegacyCanonicalAllowlistFailure','path outside canonical directory allowlist' in str(error))
+        else:check('ReproducedLegacyCanonicalAllowlistFailure',False)
+        blocker=(await client.call('thread/start',{'cwd':str(allowed),'model':args.model,'approvalPolicy':'on-request','sandbox':'read-only'}))['thread']['id']
+        evidence['threads'].append(blocker)
+        client.thread=blocker;await client.turn('Reply exactly: isolated migration guard fixture. Do not use tools.')
+        await stock.local_call(legacy_socket,blocker,'mesh_join')
+        deferred=command(setup+['--migrate-stock'],node['env'],check_exit=False,timeout=90)
+        current_pid=int(command(['systemctl','--user','show',unit_name,'-p','MainPID','--value'],node['env']).stdout)
+        evidence['stock_migration_admission']={'exit':deferred.returncode,'stderr':deferred.stderr,'old_pid':original_pid,'current_pid':current_pid,'new_manifest_exists':(node['root']/'installation.json').exists(),'backups':[str(item) for item in node['root'].glob('stock-backup-*')]}
+        check('EnrolledStockMigrationPreservesRunningNode',deferred.returncode!=0 and 'deferred' in deferred.stderr and current_pid==original_pid and not (node['root']/'installation.json').exists() and not list(node['root'].glob('stock-backup-*')))
+        await stock.local_call(legacy_socket,blocker,'mesh_leave')
+        result=command(setup+['--migrate-stock'],node['env'],timeout=90)
+        installed=json.loads((node['root']/'installation.json').read_text())
+        check('StockMigrationKeepsCredentialIdentityAndState',installed['nodeId']==node['id'] and (node['root']/'node.token').read_bytes()==(hubdir/'a.token').read_bytes() and installed['stateDir']==str(legacy/'state'))
+        check('StockMigrationBacksUpOldSkillPrivately',Path(installed['stockMigration']['backup'],'skill/SKILL.md').read_text()==old_skill and not (Path(installed['stockMigration']['backup']).stat().st_mode&0o077))
+        check('StockMigrationDisablesOnlyVerifiedLegacyUnit',command(['systemctl','--user','is-active','--quiet',unit_name],node['env'],check_exit=False).returncode!=0 and command(['systemctl','--user','is-enabled','--quiet',unit_name],node['env'],check_exit=False).returncode!=0)
+        previous_pid=service_pid(installed,node['env'])
+        command(setup+['--migrate-stock'],node['env'],timeout=90)
+        check('RepeatedStockMigrationKeepsNewNode',service_pid(json.loads((node['root']/'installation.json').read_text()),node['env'])==previous_pid and not (target/'.codex-mesh-installed').exists())
+        interrupted=json.loads((node['root']/'installation.json').read_text());interrupted['status']='pending'
+        stock.helpers.private_json(node['root']/'installation.json',interrupted)
+        command([codex,'mcp','add','mesh','--',legacy_binary,'mcp','--socket',legacy_socket],node['env'])
+        command(setup+['--migrate-stock'],node['env'],timeout=90)
+        repaired=json.loads((node['root']/'installation.json').read_text())
+        check('InterruptedStockMigrationRestoresMcpWithoutRestart',repaired['status']=='ready' and service_pid(repaired,node['env'])==previous_pid)
+        joined=await stock.local_call(installed['socket'],blocked,'mesh_join')
+        check('MigratedNodeJoinsSameNativeThreadWithoutOldAllowlist',joined['session_id']==blocked)
+        await stock.local_call(installed['socket'],blocked,'mesh_leave')
+        latest=json.loads(command([codex,'app-server','daemon','version'],node['daemon_env']).stdout)
+        check('StockMigrationPreservesOwningDaemon',latest['socketPath']==daemon['socketPath'] and latest['status']=='running')
+        return result
+
+    async def probe_subagents(parent, recipient):
+        marker='native-child-mesh-'+uuid.uuid4().hex
+        await parent['client'].turn(f'For this isolated acceptance test, explicitly delegate exactly one native subagent using your native spawn_agent tool. Child task: use Mesh MCP to call mesh_get_status first without enrollment, explicitly mesh_join, call mesh_whoami, send exactly one message to recipient_session_id {recipient["thread"]} with content "{marker}", message_type=result, delivery_mode=notify, then mesh_leave. The child must use its own MCP identity, not its parent ID. Do not send the child message yourself. Wait until the child finishes and report its native ID. Do not close the child, change permissions, execute commands, or inspect files.')
+        async def child_message():
+            inbox=await stock.local_call(recipient['installed']['socket'],recipient['thread'],'mesh_get_messages')
+            return next((entry['message'] for entry in inbox if entry.get('message',{}).get('content')==marker),None)
+        message=await until(child_message,'native subagent Mesh message',args.timeout)
+        child_id=message['sender_session_id'];evidence['threads'].append(child_id)
+        check('NativeSubagentSendsUsingIndependentId',child_id not in (parent['thread'],recipient['thread']) and message['message_type']=='result' and message['delivery_mode']=='notify')
+        child=(await parent['client'].call('thread/read',{'threadId':child_id,'includeTurns':True}))['thread']
+        check('NativeSubagentIsAnActualChildNotAFabricatedJoin',child.get('parentThreadId')==parent['thread'] or parent['thread'] in json.dumps(child.get('source',{})))
+        check('NativeSubagentUsesStatusJoinIdentitySendAndLeave',all(stock.mcp_items(child,tool) for tool in ('mesh_get_status','mesh_join','mesh_whoami','mesh_send_message','mesh_leave')))
+        calls=[item['tool'] for turn in child['turns'] for item in turn.get('items',[]) if item.get('type')=='mcpToolCall']
+        check('NativeSubagentChecksStatusBeforeExplicitJoin',calls.index('mesh_get_status')<calls.index('mesh_join')<calls.index('mesh_send_message')<calls.index('mesh_leave'))
+        check('ChildLeaveDoesNotLeaveParent',(await stock.local_call(parent['installed']['socket'],parent['thread'],'mesh_get_status'))['enrolled'])
+        peers=stock.helpers.rpc(port,admin,'mesh.list_agents')['agents']
+        check('CompletedChildIsNoLongerAdvertised',all(peer['session_id']!=child_id for peer in peers))
+
     try:
         with tarfile.open(args.tarball) as tar:
             names=tar.getnames()
@@ -220,6 +302,10 @@ async def run(args):
             # Issue AFTER Hub startup exercises hot admission, no Hub restart.
             node={'name':name,'env':env,'root':mesh,'home':ch,'workspace':workspace,'id':issue['node_id']}
             nodes.append(node)
+            if args.stock_binary:
+                credential=(hubdir/(name+'.token')).read_text().strip()
+                with direct.open(urllib.request.Request(hub_url+'/v1/node/check',headers={'Authorization':'Bearer '+credential}),timeout=10) as response:check(name+'UnusedCredentialAccepted',response.status==200)
+                check(name+'UnusedCredentialNotAdvertised',all(item['node_id']!=issue['node_id'] for item in stock.helpers.rpc(port,admin,'mesh.list_nodes')))
             command([codex,'app-server','daemon','start'],env)
             daemon=json.loads(command([codex,'app-server','daemon','version'],env).stdout)
             check(name+'IsolatedOwningDaemon',daemon['status']=='running' and str(base) in daemon['socketPath'])
@@ -231,7 +317,9 @@ async def run(args):
             node.update({'env':env,'daemon_env':daemon_env})
             setup=[cli,'setup','--non-interactive','--hub',hub_url,'--token-file',hubdir/(name+'.token'),'--node-id',issue['node_id'],'--node-name','npm-'+name,'--codex',codex,'--service',service,'--skills-dir',ch/'skills']
             if name=='a':setup+=['--admin-token-file',hubdir/'admin.token']
-            if name=='b' and args.browser_enrollment:
+            if name=='a' and args.stock_binary:
+                result=await migrate_stock(node,setup,daemon)
+            elif name=='b' and args.browser_enrollment:
                 result=await asyncio.to_thread(interactive_browser,cli,env,hub_url,workspace,ch/'skills',hubdir/'admin.token')
                 installed_token=mesh/'node.token'
                 (hubdir/'b.token').write_text(installed_token.read_text());(hubdir/'b.token').chmod(0o600)
@@ -253,6 +341,9 @@ async def run(args):
             before=service_pid(installed,env)
             command(setup,env,timeout=90)
             check(name+'RepeatedSetupKeepsProcess',service_pid(json.loads((mesh/'installation.json').read_text()),env)==before)
+            if args.migration_only:
+                evidence['passed']=True
+                return
             if name=='b':check('InteractiveSetupReusesSafeDefaults',interactive_repeat(cli,env))
             if name=='b' and args.browser_enrollment:
                 old_token=(mesh/'node.token').read_bytes();old_id=node['id']
@@ -278,6 +369,15 @@ async def run(args):
             node['skill']=matching[0]['path']
             created=await client.call('thread/start',{'cwd':str(workspace),'model':args.model,'approvalPolicy':'on-request','sandbox':'read-only'})
             client.thread=created['thread']['id'];node['thread']=client.thread;evidence['threads'].append(client.thread)
+            if args.subagents:
+                status=await stock.local_call(node['installed']['socket'],client.thread,'mesh_get_status')
+                check(name+'UnjoinedStatusDoesNotEnrollOrExposePeers',status['session_id']==client.thread and status['enrolled'] is False and 'nodes' not in status and 'agent_count' not in status)
+                try:await stock.local_call(node['installed']['socket'],client.thread,'mesh_list_agents')
+                except RuntimeError as error:check(name+'DiscoveryStillRequiresExplicitJoin','explicit mesh_join' in str(error))
+                else:check(name+'DiscoveryStillRequiresExplicitJoin',False)
+                try:await stock.local_call(node['installed']['socket'],str(uuid.uuid4()),'mesh_get_status')
+                except RuntimeError as error:check(name+'UnloadedStatusIdentityRejected','not loaded' in str(error))
+                else:check(name+'UnloadedStatusIdentityRejected',False)
         a,b=nodes
         check('SetupDoctorDoNotEnroll',not stock.helpers.rpc(port,admin,'mesh.list_agents')['agents'])
         scope_file=b['workspace']/'mesh-scope-fixture.txt';scope_file.write_text('owned scope fixture')
@@ -330,6 +430,7 @@ async def run(args):
         await until(received,'real automatic wake/result',args.timeout)
         check('AutomaticWakeAndRealMcpReply',bool(stock.mcp_items(await history(bc),'mesh_send_message')))
         check('SavedManagementAgentsListsBoth',len(json.loads(command([cli,'agents','--json'],a['env']).stdout))==2)
+        if args.subagents:await probe_subagents(a,b)
         denied=False
         try:
             stock.helpers.rpc(port,admin,'mesh.create_agent',{'node_id':b['id'],'cwd':str(outside),'name':'outside-scope-fixture','request_id':str(uuid.uuid4())})
@@ -382,6 +483,11 @@ async def run(args):
                     pid=state['process']['pid'];exe=Path(f'/proc/{pid}/exe')
                     if exe.exists() and str(exe.resolve())==state['binary']:os.kill(pid,15)
             except (OSError,KeyError):pass
+            if n.get('stock_unit'):
+                unit=n['stock_unit']
+                if unit.exists() and unit.read_text().startswith('# Managed by Codex Mesh stock host setup.') and str(runtime) in unit.read_text():
+                    command(['systemctl','--user','disable','--now',unit.name],n['env'],check_exit=False)
+                    unit.unlink();command(['systemctl','--user','daemon-reload'],n['env'])
             try:
                 command([codex,'app-server','daemon','stop'],n.get('daemon_env',n['env']),check_exit=False,timeout=10)
             except subprocess.TimeoutExpired:
@@ -412,9 +518,14 @@ def main():
     parser.add_argument('--evidence',type=Path,required=True)
     parser.add_argument('--browser-enrollment',action='store_true',help='Approve node B first setup in real Chromium using the existing manager token')
     parser.add_argument('--systemd',action='store_true',help='Exercise default managed systemd on node A; only its unique owned unit is touched')
+    parser.add_argument('--stock-binary',type=Path,help='Reproduce and safely migrate an isolated stock Node using this real legacy binary; requires --systemd')
+    parser.add_argument('--migration-only',action='store_true',help='Stop after verified stock migration and repeated managed setup/doctor; requires --stock-binary')
+    parser.add_argument('--subagents',action='store_true',help='Verify unjoined status and an actual model-spawned native child using Mesh with its own identity')
     parser.add_argument('--model',default='gpt-6.1-sol')
     parser.add_argument('--timeout',type=int,default=240)
     args=parser.parse_args();args.tarball=args.tarball.resolve()
+    if args.stock_binary and not args.systemd:parser.error('--stock-binary requires --systemd')
+    if args.migration_only and not args.stock_binary:parser.error('--migration-only requires --stock-binary')
     asyncio.run(run(args))
 
 

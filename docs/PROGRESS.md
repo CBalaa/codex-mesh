@@ -1,5 +1,16 @@
 # Progress
 
+Unreleased fixes verified, **2026-12-07**: guarded migration from the legacy stock
+Node/MCP/Skill, non-enrolling per-thread status and independent native subagent
+Mesh use, and exclusion of never-connected authorization placeholders from Hub
+discovery. The affected machine still runs its original 0.1.0 stock backend;
+its npm CLI is 0.7.2. The reported browser Node/request UUIDs match this machine's
+privately staged, approved but unfinished setup, not a newly discovered Agent.
+No daily service, installed Codex, credential or production Hub was changed.
+These source changes are not in the published 0.7.2 package. The client remains
+compatible with Hub 0.7.0; obtaining the new website/discovery behavior requires
+updating the Hub once. Same-major compatibility has not changed.
+
 Release status, 2026-12-07: user-authorized npm **0.7.2** is published and
 independently verified; `latest` points to 0.7.2. Public metadata, archive/binary
 integrity, Skill and fresh isolated global/npx installation checks pass **17/17**.
@@ -1466,3 +1477,51 @@ or unverified native work, preserves previous local Mesh state and native Codex
 threads, and requires desired sessions to rejoin explicitly. This publication
 does not claim that LEGION has already recovered. Hub 0.7.0 stays unchanged;
 there is no Hub deployment, Git push or new GitHub Release.
+
+## 2026-12-07 — Legacy backend, native children and phantom Node fixes
+
+Read-only host inspection confirms that `codex-mesh --version` reports npm 0.7.2
+while global MCP and `codex-mesh-stock-node.service` still point to the preserved
+0.1.0 stock executable. Its old configuration allowlists only the development
+repository. Installing npm/removing a PATH symlink did not migrate that backend.
+The original stock PID remains **2367010**; its exact local membership contains
+zero enrolled and six left records. No private native histories were inspected.
+The website's reported Node/request UUIDs both exactly match the local approved
+enrollment record; authorization succeeded but the Node never completed setup.
+
+Implemented:
+
+- `setup --migrate-stock` recognizes only matching owned stock manifest/config,
+  binary checksum, MCP identity/socket, marked Skill and managed systemd unit.
+  It preserves the credential/state, privately backs up configuration/Skill,
+  and stops/disables only the verified old Mesh Node after admission. It is
+  resumable/idempotent and retains the explicit idle-only reset path. No manual
+  directory configuration is adopted. Existing native clients must reload MCP.
+- A stock backend's missing health interface is detected by its actual response,
+  not its version. Fallback verifies metadata only for its known explicit members;
+  active/unverified work and general health failures still fail closed. Doctor
+  diagnoses old MCP/Node even alongside an incomplete browser authorization.
+- `mesh_get_status` verifies the calling native thread is loaded and reports its
+  own membership/connectivity without joining or exposing peers. Discovery,
+  inbox and sending still require explicit join. The Skill directs explicitly
+  delegated Mesh children to join with their own native ID, never a parent's.
+- Hub discovery excludes unused credential reservations, including historical
+  zero-activity browser rows. WebSocket admission alone does not imply presence.
+  Genuine offline/legacy Agent-owning Nodes stay visible; hidden grants remain
+  explicitly revocable by exact Node UUID. Unknown activity displays `—`.
+
+Measured acceptance: Rust **71 passed, 1 opt-in ignored**; npm **39 passed**;
+new-Hub real npm/systemd/browser/native-child matrix **98/98**; final-candidate
+stock migration/interrupted-MCP recovery **33/33** and original Hub 0.7.0 matrix **72/72**;
+web fixture **14/14** with **30/30** real Chromium assertions. Actual model-spawned
+children performed status → own join → identity → cross-Node result/notify → leave;
+the parent stayed enrolled. The final migration run covers the stricter metadata
+re-snapshot and recovery when a pending migration's MCP still points to the exact
+verified old adapter. The 98-check and Hub 0.7.0 runs precede only these isolated
+migration-path tightenings; all use the same Rust runtime. Exact scopes/hashes are in
+`docs/TEST_REPORT.md`, under ignored `.mesh/fixes-20261207/`.
+
+This is source acceptance, not publication or production repair. No npm release,
+Git push, GitHub Release, ld deployment or daily Node migration occurred. An ld
+read-only SSH privilege probe confirms sudo still requires the operator's
+password; no production Docker/SQLite access or credential deletion was attempted.

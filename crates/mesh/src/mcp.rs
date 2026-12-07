@@ -36,7 +36,7 @@ pub fn tools() -> Value {
         ),
         (
             "mesh_get_status",
-            "Read current Mesh status.",
+            "Read this thread's membership and connectivity without enrolling it. Subagents and side conversations must explicitly mesh_join before discovery or messaging.",
             empty.clone(),
         ),
         (
@@ -259,5 +259,27 @@ mod tests {
         let mut forged = p;
         forged["arguments"]["sender_session_id"] = json!(id);
         assert!(native_request(&forged).is_err());
+    }
+
+    #[test]
+    fn child_calls_keep_their_own_native_identity() {
+        let parent = uuid::Uuid::new_v4().to_string();
+        let child = uuid::Uuid::new_v4().to_string();
+        for tool in [
+            "mesh_get_status",
+            "mesh_join",
+            "mesh_leave",
+            "mesh_send_message",
+        ] {
+            let request = json!({"name":tool,"_meta":{"threadId":child},"arguments":{}});
+            let parsed = native_request(&request).unwrap();
+            assert_eq!(parsed["thread_id"], child);
+            assert_ne!(parsed["thread_id"], parent);
+            for field in ["threadId", "thread_id", "session_id", "sender_session_id"] {
+                let mut forged = request.clone();
+                forged["arguments"][field] = json!(parent);
+                assert!(native_request(&forged).is_err());
+            }
+        }
     }
 }

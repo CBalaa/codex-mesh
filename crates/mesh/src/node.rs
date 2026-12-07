@@ -492,6 +492,21 @@ impl Node {
             .unwrap_or(false))
     }
 
+    async fn require_loaded_thread(&self, id: &str) -> Result<()> {
+        ensure!(
+            self.config.app_server_endpoint.is_some(),
+            "foreign session ownership unknown; attach Node to the existing shared App Server first"
+        );
+        let loaded = self.app.call("thread/loaded/list", json!({})).await?;
+        ensure!(
+            loaded["data"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|value| value == id)),
+            "session is not loaded by the attached App Server; foreign saved sessions require an explicit native restore in that server, never a blind second controller"
+        );
+        Ok(())
+    }
+
     fn joined(&self, id: &str) -> Result<bool> {
         Ok(self
             .db
@@ -1028,17 +1043,7 @@ impl Node {
                     );
                 }
                 if !self.owned(id)? {
-                    ensure!(
-                        self.config.app_server_endpoint.is_some(),
-                        "foreign session ownership unknown; attach Node to the existing shared App Server first"
-                    );
-                    let loaded = self.app.call("thread/loaded/list", json!({})).await?;
-                    ensure!(
-                        loaded["data"]
-                            .as_array()
-                            .is_some_and(|ids| ids.iter().any(|value| value == id)),
-                        "session is not loaded by the attached App Server; foreign saved sessions require an explicit native restore in that server, never a blind second controller"
-                    );
+                    self.require_loaded_thread(id).await?;
                 }
                 let result = self
                     .app
@@ -1586,6 +1591,18 @@ impl Node {
             });
             return Ok(result);
         }
+        if name == "mesh_get_status" && !self.joined(id)? {
+            self.require_loaded_thread(id).await?;
+            return Ok(json!({
+                "session_id":id,
+                "node_id":self.config.node_id,
+                "node_name":self.config.node_name,
+                "enrolled":false,
+                "membership_status":"not_joined",
+                "hub_connected":self.peer.read().await.is_some(),
+                "next_action":"Call mesh_join with {} in this native thread when asked to use Mesh. Subagents and side conversations have independent native IDs and do not inherit enrollment."
+            }));
+        }
         ensure!(self.owned(id)?, "tool caller thread not owned by Node");
         if name == "mesh_whoami" {
             return Ok(
@@ -1625,7 +1642,14 @@ impl Node {
             _ => bail!("unknown Mesh tool"),
         };
         args["session_id"] = json!(id);
-        let result = self.hub(method, args).await?;
+        let mut result = self.hub(method, args).await?;
+        if name == "mesh_get_status" {
+            result["session_id"] = json!(id);
+            result["node_id"] = json!(self.config.node_id);
+            result["enrolled"] = json!(true);
+            result["membership_status"] = json!("joined");
+            result["hub_connected"] = json!(true);
+        }
         if name == "mesh_get_messages"
             && let Some(turn) = p["turnId"].as_str()
         {
@@ -1685,7 +1709,7 @@ fn tools() -> Value {
         ),
         (
             "mesh_get_status",
-            "Read cluster connectivity separately from execution state.",
+            "Read this thread's membership and connectivity without enrolling it. Join explicitly before discovery or messaging, including in subagents and side conversations.",
             json!({}),
         ),
         (

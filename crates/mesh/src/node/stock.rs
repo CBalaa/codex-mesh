@@ -97,9 +97,7 @@ impl Node {
                             node.config.app_server_endpoint.is_some(),
                             "local MCP requires explicit owning App Server attachment"
                         );
-                        // Join performs loaded-owner and canonical cwd verification. Other
-                        // calls can act only as already explicitly enrolled local threads.
-                        if !matches!(tool, "mesh_join" | "mesh_leave") {
+                        if !matches!(tool, "mesh_join" | "mesh_leave" | "mesh_get_status") {
                             ensure!(node.joined(id)?, "explicit mesh_join is required first");
                         }
                         node.tool(
