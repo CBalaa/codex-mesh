@@ -1,14 +1,17 @@
 # npm installation and ordinary Codex setup
 
-This guide covers npm client release **0.7.2**.
+This guide covers npm client release **0.7.3**.
 
 The npm package name is **`@balababa/codex-mesh`**, using the maintainer's
 personal scope. The operator selected this name after the prior organization
 scope failed publication with `Scope not found`. The command remains `codex-mesh`.
-This client release repairs local membership and browser reauthorization recovery.
+This client release adds guarded legacy stock Node/MCP migration and independent
+native subagent membership, while retaining local membership and browser
+reauthorization recovery from 0.7.2.
 Manual project-directory configuration was removed in client 0.7.1.
-The existing Linux x86_64 GNU Hub binary remains available in GitHub Release
-v0.7.0; no Hub upgrade is required for client 0.7.2.
+The matching Linux x86_64 GNU Hub binary is available in GitHub Release v0.7.3.
+Client 0.7.3 also works with Hub 0.7.0; hiding never-connected authorization
+placeholders and fixing unknown activity dates requires updating the Hub to 0.7.3.
 The unrelated unscoped `codex-mesh` package is not this implementation.
 
 Starting with client 0.7.0, setup/doctor use actual daemon interface probes and
@@ -64,7 +67,7 @@ actual required interfaces; daemon version strings do not determine admission.
 Install the published release:
 
 ```sh
-npm install -g @balababa/codex-mesh@0.7.2
+npm install -g @balababa/codex-mesh@0.7.3
 codex-mesh setup
 codex-mesh doctor
 ```
@@ -210,7 +213,7 @@ replies use notify to avoid wake loops.
 The same package provides every Rust subcommand, including stdio MCP:
 
 ```sh
-npx --yes --package=/absolute/path/balababa-codex-mesh-0.7.2.tgz \
+npx --yes --package=/absolute/path/balababa-codex-mesh-0.7.3.tgz \
   codex-mesh mcp --socket /absolute/private/mesh-runtime/mcp.sock
 ```
 
@@ -267,15 +270,15 @@ its reported `setup.lock`, and rerun. Do not delete runtime databases to repair 
 installation. Failed setup may leave a **managed** Node running; doctor and the
 pending record identify it, and rerun repairs it without creating a second Node.
 
-### Legacy stock installation migration (unreleased)
+### Legacy stock installation migration (0.7.3)
 
 The published 0.7.2 npm command can coexist with a 0.1.0 stock background Node
 and MCP registration. Removing an old CLI symlink or reinstalling npm does not
 update that service, its MCP executable or its installed Skill. In particular,
 the old backend can still reject joining with `path outside canonical directory
 allowlist`; do not work around this by allowlisting `/` or changing Codex policy.
-The unreleased doctor reports this mismatch even if browser authorization is also
-pending. After installing a release containing this fix, migrate explicitly:
+The 0.7.3 doctor reports this mismatch even if browser authorization is also
+pending. After installing 0.7.3 or later, migrate explicitly:
 
 ```sh
 codex-mesh setup --migrate-stock
@@ -294,7 +297,7 @@ Reload existing Codex clients after MCP registration changes; an already-running
 client may retain the old adapter. Do not delete the preserved legacy binary,
 state or backup while any old client still refers to it.
 
-### Native subagents and status (unreleased)
+### Native subagents and status (0.7.3)
 
 `mesh_get_status {}` can inspect the calling thread's membership and local
 connectivity without enrolling it or listing peers. Discovery, inbox and messages
@@ -371,7 +374,7 @@ its credential and Hub records. Neither removes native Codex history. For verifi
 access, Caddy reverse proxy, external checks and current privilege prerequisites,
 see [PUBLIC_HUB.md](PUBLIC_HUB.md). HTTP remains loopback-only.
 
-The unreleased Hub hides never-connected credential/authorization reservations
+Hub 0.7.3 hides never-connected credential/authorization reservations
 from machine discovery, including existing zero-activity `browser-<request-id>`
 rows. Genuine offline machines remain visible; unknown activity displays `—`.
 This is not an automatic credential revocation or deletion of native histories.

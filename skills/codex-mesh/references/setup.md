@@ -1,10 +1,10 @@
-# Host setup for packaged Mesh 0.7.2
+# Host setup for packaged Mesh 0.7.3
 
 The Skill supplies instructions; MCP performs actions; a persistent local Node
 receives messages and wakes explicitly enrolled native sessions. Installing or
 loading this Skill does not enroll anything.
 
-Unreleased source changes also let `mesh_get_status {}` report this thread's local
+Client 0.7.3 also lets `mesh_get_status {}` report this thread's local
 membership/connectivity without joining. Native subagents and side conversations
 can use Mesh with their own explicit `mesh_join {}`; parent membership is never
 inherited. Discovery, inbox and sending still require joining. Do not autojoin
@@ -52,7 +52,7 @@ supported reload or a new session. Do not call mesh_join merely to diagnose an
 installation. Doctor checks readiness without inference or enrollment.
 
 For an npm/npx MCP entry, first complete host setup, then use the exact authorized
-package version with `npx --yes --package=<package>@0.7.2 codex-mesh mcp --socket
+package version with `npx --yes --package=<package>@0.7.3 codex-mesh mcp --socket
 /private/mesh/mcp.sock`. The Node remains in stable managed storage. The package
 name is `@balababa/codex-mesh` under the maintainer personal scope; registry
 installation requires publication of that version. Do not install the unrelated unscoped `codex-mesh` package.
@@ -71,10 +71,10 @@ stopping ordinary Codex or automatically rejoining any thread. The published
 leave available; unjoined leave is idempotent in 0.7.2.
 
 For an old stock installation, updating the npm command alone may leave a 0.1.0
-Node/MCP and its manual allowlist running. The unreleased doctor diagnoses this
+Node/MCP and its manual allowlist running. The 0.7.3 doctor diagnoses this
 separately and `setup --migrate-stock` performs a verified, guarded migration with
 private configuration/Skill backups and the original credential. This flag is
-not in the published 0.7.2 package. Never broaden a legacy allowlist to `/`.
+available starting with 0.7.3, not 0.7.2. Never broaden a legacy allowlist to `/`.
 Reload the native client after switching MCP registrations. Enrolled/active
 sessions still block migration unless a deliberate verified-idle reset is used.
 The separate Hub fix hiding never-connected browser authorization placeholders

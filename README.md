@@ -40,14 +40,14 @@ Codex Mesh 不是一种新的 Agent，而是给原本独立的 Codex Agent 加�
 
 ## 快速开始
 
-> 客户端 `0.7.2` 修复旧 Node 的本地成员计数和重新授权后的恢复，提供 `setup --reset-node`。从 `0.7.1` 起，setup 不再手工配置目录，改为从显式加入会话的 cwd 确定访问范围。现有 Hub `0.7.0` 可以继续使用，无需更新。
+> 客户端 `0.7.3` 增加旧 stock Node/MCP 的安全迁移（`setup --migrate-stock`），支持子会话独立加入 Mesh，查询自身状态无需先加入。保留 `0.7.2` 的成员恢复和 `setup --reset-node`；从 `0.7.1` 起，setup 不再手工配置目录，改为从显式加入会话的 cwd 确定访问范围。客户端仍兼容 Hub `0.7.0`；隐藏网页上从未连接的授权占位机器、修复 1970 年时间显示，则需将 Hub 更新到 `0.7.3`。
 
 ```sh
 # 服务端（详见下文"部署服务端"）
 docker compose up -d --build
 
 # 客户端：每台已装 Codex 的机器
-npm install -g @balababa/codex-mesh@0.7.2
+npm install -g @balababa/codex-mesh@0.7.3
 codex-mesh setup
 codex-mesh doctor
 codex
@@ -68,7 +68,7 @@ codex
 ### 1. 安装
 
 ```sh
-npm install -g @balababa/codex-mesh@0.7.2
+npm install -g @balababa/codex-mesh@0.7.3
 ```
 
 包内含预编译 Rust 二进制、启动器和 Skill。npm 包名是 `@balababa/codex-mesh`，命令是 `codex-mesh`。

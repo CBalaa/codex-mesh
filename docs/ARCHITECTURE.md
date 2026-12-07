@@ -118,7 +118,7 @@ access. Leaving/archiving revokes that session's contribution; native sandbox an
 approval validation remains unchanged. A Node advertises the informational
 `project_scope: enrolled_session_cwd` capability rather than a configured list.
 
-Unreleased stock migration explicitly adopts only the verified original stock
+The 0.7.3 stock migration explicitly adopts only the verified original stock
 installation: matching binary hash, MCP socket/Node identity, private configuration
 and credential, marked Skill, and matching managed systemd unit/process. npm CLI
 installation alone never switches an old Node/MCP. `setup --migrate-stock` reuses
@@ -145,7 +145,7 @@ merely querying status or spawning a child does not.
 
 ## Hub web management
 
-Unreleased discovery excludes credential-only Node reservations: a never-connected
+Hub 0.7.3 discovery excludes credential-only Node reservations: a never-connected
 browser approval or admission probe is not a machine. A successful hello supplies
 the real display metadata/last-seen time; opening a WebSocket alone does not mark
 an unused credential as a live machine. Previously connected offline Nodes, and

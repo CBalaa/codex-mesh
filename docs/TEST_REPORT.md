@@ -1,5 +1,60 @@
 # Measured test report
 
+## 2026-12-07 — Exact 0.7.3 npm/GitHub release candidate
+
+The user authorized npm and GitHub publication. All versioned Rust/npm/Skill
+metadata and current install instructions target **0.7.3**. The following results
+are for the exact new archive, not the earlier source-version 0.7.2 candidates or
+the published 0.7.2 package. Publication and downloadable-release checks are
+still pending at this candidate checkpoint.
+
+| Check | Result | Ignored evidence |
+| --- | --- | --- |
+| `cargo fmt --all --check` | Passed | `.mesh/release-073/fmt.log` |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Passed | `.mesh/release-073/clippy.log` |
+| `cargo test --locked --workspace` | 71 passed, 1 opt-in native test ignored | `.mesh/release-073/rust-tests.log` |
+| `npm test` | 39 passed | `.mesh/release-073/npm-tests.log` |
+| `cargo build --locked --release` | Passed; binary reports 0.7.3 | `.mesh/release-073/build.log` |
+| `npm run pack:release` and exact archive allowlist/version/checksum checks | 17/17; 15 regular allowlisted files | `.mesh/release-073/artifact-verification.json` |
+| `npm publish --dry-run --access public` against the exact archive | Passed; integrity matches tested archive | `.mesh/release-073/publish-dry-run.json` |
+| New Hub 0.7.3, real stock migration/systemd/browser/native/model/child matrix | 99/99 | `.mesh/release-073/native-migration.json` |
+| Original Hub 0.7.0, native/model/child compatibility matrix | 72/72; Hub unchanged | `.mesh/release-073/hub-070.json` |
+| Rebuilt Hub web/HTTP/WebSocket fixture and real Chromium dashboard/accounts | 14/14 plus 30/30 browser assertions | `.mesh/release-073/web.json` |
+
+Archive `artifacts/npm/balababa-codex-mesh-0.7.3.tgz`:
+
+- SHA-256: `c73653e1aee20e013ad7261e63074bc83a600a993c5ce482368af49fbc95fbc1`.
+- npm integrity: `sha512-lTXD4sXRUHSV9Bvlas9HcgmZsfsxNo0I0Ha4DLKzO7rQBJEl1orGt2PXuR3gz3loXGoNWEcRs8IRkpVNcWyaqQ==`.
+- Bundled/release binary SHA-256: `8e2e5ae9f64cd72e5f20e74c025903b9e3e44be068974ca85d3c562760390e69`.
+- Original Hub 0.7.0 SHA-256: `3293c30528418fbede3074fe0ecae2beb0ac5e68b192c69991268426eefc0c90`.
+
+Both native matrices install the same archive through isolated global npm and
+npx paths, attach only to new isolated ordinary Codex **0.174.0** daemons, and
+use real **gpt-6.1-sol** inference. Actual model-spawned children perform status,
+own explicit join, identity, cross-Node messaging and leave; their parents remain
+enrolled. This is native child identity, not a copied/fabricated enrollment.
+The 99-check matrix also reproduces the genuine legacy 0.1.0 allowlist error,
+retains the original PID when migration is deferred, verifies private backups,
+credential/identity/state preservation, switches only its test-owned stock unit,
+joins the same previously rejected thread, and repairs interrupted old-MCP
+registration without restarting the new Node or owning Codex daemon. Browser
+approval and rejected-credential reauthorization run in actual Chromium.
+
+Reproduction commands use `.mesh/venv/bin/python scripts/probe-npm-install.py`
+with `--tarball artifacts/npm/balababa-codex-mesh-0.7.3.tgz`, `--subagents`,
+`--model gpt-6.1-sol` and `--timeout 240`. The new-Hub run additionally selects
+`--systemd --browser-enrollment --stock-binary <preserved-stock-0.1.0-binary>`;
+the old-Hub run instead uses `--hub-binary .mesh/release-071/hub-0.7.0`.
+Browser probes select the locally installed Playwright module through
+`CODEX_MESH_PLAYWRIGHT_MODULE`. Each run needs a new private `--evidence` path.
+
+Scope: two logical Nodes on one host, not new cross-machine/TLS/Docker or
+additional-platform acceptance. The web-only fixture uses synthetic owned Node
+transport; native Node behavior is verified separately. No daily service or
+production Hub was upgraded. The daily original stock service remains PID
+**2367010**. The client works with Hub 0.7.0, but the website/discovery fix needs
+a deliberate Hub 0.7.3 deployment. Same-major compatibility is unchanged.
+
 ## 2026-12-07 — Unreleased legacy/subagent/discovery regressions
 
 The new source fixes three reported issues; it does **not** describe the public

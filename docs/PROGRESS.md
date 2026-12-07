@@ -1,6 +1,16 @@
 # Progress
 
-Unreleased fixes verified, **2026-12-07**: guarded migration from the legacy stock
+Release 0.7.3 ready for publication, **2026-12-07**: the user authorized npm
+publication and a GitHub Release. The exact 0.7.3 archive passes the new-Hub
+stock migration/systemd/browser/native-child matrix **99/99**, unchanged Hub
+0.7.0 compatibility **72/72**, and packaging checks **17/17**. Rebuilt-Hub web
+checks pass **14/14** plus **30/30** real Chromium assertions. Rust **71 passed,
+1 opt-in ignored**; npm **39 passed**; formatter, warning-denied Clippy, release
+build and npm publish dry-run pass. Registry publication, remote push/tag and
+release asset verification are still pending. No daily Node migration or
+production Hub deployment is included in this release operation.
+
+Fixes verified before the release bump, **2026-12-07**: guarded migration from the legacy stock
 Node/MCP/Skill, non-enrolling per-thread status and independent native subagent
 Mesh use, and exclusion of never-connected authorization placeholders from Hub
 discovery. The affected machine still runs its original 0.1.0 stock backend;
