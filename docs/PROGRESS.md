@@ -1,23 +1,22 @@
 # Progress
 
-Unreleased recovery fix, 2026-12-06: setup now reads exact local enrollment
-instead of trusting older Nodes' health totals, which also counted left/archived
-records. Local leave succeeds without Hub connectivity and is idempotent for
-unjoined threads. Explicit `setup --reset-node` verifies enrolled native threads
-are idle, preserves old Mesh state and uses a separate empty directory. Changing
-Node UUID also isolates state after admission. This source change is **not** in
-the published npm 0.7.1; no new publication, push or deployment is performed.
-The current investigation concerns LEGION; its live local database was not read.
+Release status, 2026-12-07: user-authorized npm **0.7.2** is published and
+independently verified; `latest` points to 0.7.2. Public metadata, archive/binary
+integrity, Skill and fresh isolated global/npx installation checks pass **17/17**.
+The public archive matches the exact release candidate tested against Hub 0.7.0.
+The existing production Hub requires no update. No Git push, GitHub Release,
+production deployment or daily-service restart is part of this publication.
 
-Release status, 2026-12-06: the user-selected npm **0.7.1** is published and
-independently verified; `latest` points to 0.7.1. Public download/integrity and
-fresh global/npx installation checks pass **15/15**. Setup no longer asks for
-or validates manual project directories.
-Remote project access derives from explicitly joined native session working
-directories; sandbox/approval and enrolled-session upgrade guards remain.
-The existing published npm 0.7.0 lacks this change; no Hub upgrade is required.
-The exact tested tarball is publicly available; see the latest entry below for
-publication and verification evidence.
+Recovery delivered in 0.7.2: setup reads exact local enrollment instead of trusting
+older Nodes' health totals, which also counted left/archived records. Local leave
+succeeds without Hub connectivity and is idempotent for unjoined threads.
+Explicit `setup --reset-node` verifies enrolled native threads are idle,
+preserves old Mesh state and uses a separate empty directory. Changing Node UUID
+also isolates state after admission. Browser approval stays staged until a safe
+Node switch. Setup retains session-derived project scope and the native sandbox,
+approval and active-work guards. Native sessions must explicitly rejoin after a
+reset. LEGION's live local database has not been read or repaired by this release.
+See the latest entry below for publication and verification evidence.
 
 Production deployment verified, 2026-12-06: the operator upgraded the existing
 ld Hub from 0.6.0 to **0.7.0**. Independent SSH checks confirm loopback and
@@ -1446,3 +1445,24 @@ install verification are the remaining release steps.
 
 The production Hub does not require an update. No Hub deployment, Git push or
 GitHub Release is part of this npm publication.
+
+## 2026-12-07 — npm 0.7.2 published and independently verified
+
+After the user completed npm login and the separate publication authorization,
+`npm publish` exited successfully with `+ @balababa/codex-mesh@0.7.2`. The registry
+initially returned 404 while processing; anonymous version lookup then succeeded.
+Public metadata now reports version 0.7.2 and the `latest` tag points to 0.7.2.
+
+All 17 independent registry checks pass. The downloaded archive matches the
+previously tested release candidate's SHA-256, SHA-1 and SHA-512 integrity; the
+embedded binary matches its manifest and tested binary, and the Skill is 0.7.2.
+Fresh isolated global and npx installations run `codex-mesh 0.7.2`, expose
+`setup --reset-node`, omit `--allow-dir` and contain the same binary. Evidence is
+ignored under `.mesh/release-072/registry-verification.json` and its command log.
+
+Recommended recovery on the affected host is upgrading npm to 0.7.2, then running
+`codex-mesh setup --reset-node` and `codex-mesh doctor`. Reset still refuses active
+or unverified native work, preserves previous local Mesh state and native Codex
+threads, and requires desired sessions to rejoin explicitly. This publication
+does not claim that LEGION has already recovered. Hub 0.7.0 stays unchanged;
+there is no Hub deployment, Git push or new GitHub Release.

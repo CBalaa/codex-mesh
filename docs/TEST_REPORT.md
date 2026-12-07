@@ -2229,4 +2229,36 @@ ignored `.mesh/release-072/`.
 These isolated one-host fixtures do not establish a physical multi-machine or
 production deployment, and LEGION has not been inspected or repaired by these
 tests. The original 0.7.1 archive is unchanged. Registry publication and fresh
-public installation/hash verification remain pending.
+public installation/hash verification are recorded in the following entry.
+
+## 2026-12-07 — npm 0.7.2 public registry acceptance
+
+The user completed npm login and publication authorization. Publication exited
+with code 0 and `+ @balababa/codex-mesh@0.7.2`. Initial anonymous version lookups
+returned 404 during npm processing, then returned version 0.7.2. No availability
+claim was made before this public lookup succeeded.
+
+The fresh-cache registry verifier passes **17/17** checks:
+
+- Registry version 0.7.2 and `latest` tag 0.7.2.
+- Registry SHA-1/shasum and SHA-512 integrity match the tested candidate.
+- Public archive download SHA-256 and SHA-512 match the tested candidate.
+- Downloaded binary, manifest checksum, protocol 1 and Skill version match.
+- Fresh isolated global installation reports 0.7.2, exposes `--reset-node`,
+  retains session-derived scope without `--allow-dir`, and has the tested binary.
+- Fresh isolated npx installation passes the same version, help and binary checks.
+
+Public archive SHA-256:
+`5e7c1a19d446faf795850baafe8f146774728e2056f654242c055c9bf5003e4b`.
+Public binary SHA-256:
+`47e75fd266a0c07a0dbdc1012fd082db46252a581152281a2ce4b1ee4fc21b17`.
+Public archive SHA-1: `252d7427d6b19d42fdb9dda9b7620fdcedd8160c`.
+
+Evidence is ignored under `.mesh/release-072/registry-verification.json` and
+`registry-verification.log`. Verification uses temporary npm cache/prefix paths,
+which are removed afterward; it does not change installed daily Codex, enroll
+the development session, or restart any production service. The earlier exact
+archive validation, 69 Rust tests (one ignored), 33 npm tests and 95 real isolated
+integration checks remain applicable: no binary or packaged source changed for
+publication. Hub 0.7.0 remains compatible and unchanged. LEGION recovery,
+physical multi-machine acceptance, Git push and a GitHub Release are not claimed.
